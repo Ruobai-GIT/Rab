@@ -1066,14 +1066,24 @@ class SafariUiTest {
                 "document.elementFromPoint(innerWidth*.75,innerHeight-innerWidth*.062).id==='fixed'", "visible footer hit targets")
         touchWeb(Offset(screen.width * .25f, line), "lastTapped")
         touchWeb(Offset(screen.width * .75f, line), "fixedTapped")
+        val lastScroll = M0TestSupport.runOnMainSyncReturn { view.scrollY }
         touchPair(screen.center, screen.width * .35f, start = true)
         touchPair(screen.center, screen.width * .11f)
-        rule.waitForIdle()
-        assertEquals(full, pageBottom())
-        releasePair()
+        try {
+            // During the flight the Compose origin moves with the card. WebView.height
+            // stays unscaled. Compare their origins, never a sum in different spaces.
+            val document = rule.onNodeWithTag("document_viewport", useUnmergedTree = true).fetchSemanticsNode()
+            val top = rule.runOnIdle { document.positionInWindow.y }
+            assertEquals(height, M0TestSupport.runOnMainSyncReturn { view.height })
+            assertEquals(top, (pageBottom() - height).toFloat(), 2f)
+            assertEquals(lastScroll, M0TestSupport.runOnMainSyncReturn { view.scrollY })
+            frame("49-edge-pinch")
+        } finally { releasePair() }
         rule.onNodeWithTag("preview_" + tabId, useUnmergedTree = true).assertIsDisplayed()
+        frame("50-edge-grid")
         click("tabs_done")
         assertEquals(raised, pageBottom().toFloat(), 2f)
+        assertEquals(lastScroll, M0TestSupport.runOnMainSyncReturn { view.scrollY })
         swipePage(false)
         assertEquals(full, pageBottom())
         M0TestSupport.evalJsBlocking(host, tabId, "document.body.innerHTML='';window.scrollTo(0,0)")

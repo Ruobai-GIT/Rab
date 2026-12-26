@@ -209,6 +209,7 @@ internal fun SafariBrowser(
                                 contentAlignment = Alignment.Center) {
                                 val document = key(page, tab?.navSeq) {
                                     Modifier.fillMaxSize().then(if (webIme) Modifier.imePadding() else Modifier)
+                                        .testTag("document_viewport")
                                         .floatingPage(footerRaised && draft == null && !chrome.currentState, webIme,
                                             if (webIme || draft != null || chrome.currentState) controlsHeight else reservedHeight, progress)
                                 }
