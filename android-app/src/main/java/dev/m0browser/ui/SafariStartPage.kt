@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.m0browser.BrowserUiState
 import dev.m0browser.BrowserViewModel
+import kotlin.math.abs
 
 internal data class Site(val title: String, val url: String)
 
@@ -89,7 +90,7 @@ internal fun startFavorites(state: BrowserUiState, prefs: StartPreferences): Lis
 
 @Composable
 internal fun SafariStartPage(state: BrowserUiState, model: BrowserViewModel, prefs: StartPreferences,
-    section: StartSection, onSelect: (StartSection) -> Unit, edit: () -> Unit) {
+    section: StartSection, scrub: SectionScrub, onSelect: (StartSection) -> Unit, edit: () -> Unit) {
     var editingFavorite by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val scrolls = StartSection.entries.map { rememberLazyListState() }
@@ -105,7 +106,12 @@ internal fun SafariStartPage(state: BrowserUiState, model: BrowserViewModel, pre
         Box(Modifier.fillMaxSize().clipToBounds().blockWhen(moving)) {
             for (target in listOf(slide.from, slide.to).distinct()) key(target) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    translationX = slide.offset(target) * size.width * direction
+                    val offset = slide.offset(target)
+                    val distance = abs(offset).coerceIn(0f, 1f)
+                    translationX = offset * size.width * direction
+                    scaleX = 1f - distance * .035f
+                    scaleY = scaleX
+                    alpha = 1f - distance * .28f
                 }, contentAlignment = Alignment.TopCenter) {
                     val scroll = scrolls[target.ordinal]
                     if (target == StartSection.Home) {
@@ -121,7 +127,7 @@ internal fun SafariStartPage(state: BrowserUiState, model: BrowserViewModel, pre
         val base = colors.background
         Box(Modifier.fillMaxWidth().height(73.dp).graphicsLayer { alpha = shade.value }
             .background(Brush.verticalGradient(0f to base.copy(.97f), .55f to base.copy(.75f), 1f to base.copy(0f))))
-        StartSectionPicker(section, width.padding(top = 6.dp), onSelect)
+        StartSectionPicker(section, scrub, width.padding(top = 6.dp), onSelect)
     }
     if (editingFavorite) AddFavoriteDialog(model, onDismiss = { editingFavorite = false })
 }

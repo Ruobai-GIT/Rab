@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.m0browser.BrowserUiState
@@ -115,6 +117,7 @@ internal fun SafariAddressBar(
     val visible = (1f - compression / .72f).coerceIn(0f, 1f)
     val count = state.tabs.count { it.mode == tab?.mode }
     val press = remember { MutableInteractionSource() }
+    val addressPress = remember { MutableInteractionSource() }
     BoxWithConstraints(Modifier.widthIn(max = 650.dp).fillMaxWidth().testTag("floating_bar")) {
         val side = if (maxWidth >= 395.dp) 52.dp else 48.dp
         val gap = if (maxWidth < 340.dp) 5.dp else 8.dp
@@ -148,11 +151,11 @@ internal fun SafariAddressBar(
                     }
                 }
             }
-            val compactAction = if (compact) Modifier.testTag("address_bar").safariTap("展开地址栏", onExpand) else Modifier
+            val compactAction = if (compact) Modifier.testTag("address_bar").clickable(addressPress, indication = null,
+                onClickLabel = "展开地址栏", role = Role.Button, onClick = onExpand) else Modifier
             Box(Modifier.weight(1f).heightIn(min = CompactTouchHeight).then(addressTarget).then(compactAction),
                 contentAlignment = Alignment.Center) {
-                Row(Modifier.fillMaxWidth().glass(4.dp - 1.5.dp * compression, editing)
-                    .heightIn(min = height).testTag("address_capsule"), verticalAlignment = Alignment.CenterVertically) {
+                AddressCapsule(addressPress, compact, compression, editing, height) {
                     val startHint = start && !privateMode
                     // The grid belongs to the section picker. Keep the menu in the same place
                     // on start pages and documents, including the first frame of address editing.
@@ -171,7 +174,8 @@ internal fun SafariAddressBar(
                                 size = 20.dp, onClick = onPageMenu)
                             else Spacer(slot)
                         }
-                        val tap = if (compact) Modifier else Modifier.blockWhen(!controlsReady).testTag("address_bar").safariTap("编辑地址", onEdit)
+                        val tap = if (compact) Modifier else Modifier.blockWhen(!controlsReady).testTag("address_bar")
+                            .clickable(addressPress, indication = null, onClickLabel = "编辑地址", role = Role.Button, onClick = onEdit)
                         val label = Modifier.weight(1f).heightIn(min = height).then(tap)
                         if (startHint) StartSearchHint(editing, label)
                         else Row(label.graphicsLayer { alpha = 1f - editing }
@@ -222,7 +226,7 @@ internal fun SafariAddressBar(
                 if (visible > 0f) {
                     val cancel = draft != null
                     val label = if (cancel) "取消编辑" else if (privateMode) "$count 个无痕标签页" else "$count 个标签页"
-                    Box(Modifier.fillMaxSize().glass().blockWhen(!cancel && !controlsReady)
+                    Box(Modifier.fillMaxSize().blockWhen(!cancel && !controlsReady)
                         .then(when {
                             cancel -> Modifier.testTag("cancel_edit")
                             controlsReady -> Modifier.testTag("tabs_button")
@@ -231,6 +235,7 @@ internal fun SafariAddressBar(
                         .combinedClickable(interactionSource = press, indication = null, role = Role.Button,
                             onLongClickLabel = if (cancel) null else "新建标签页", onLongClick = if (cancel) null else onNew,
                             onClick = { if (cancel) onDraft(null) else onTabs() }), contentAlignment = Alignment.Center) {
+                        Box(Modifier.matchParentSize().pressFeedback(press, .925f).glass())
                         // Replace the symbol at its smallest point. The two outlines never overlap.
                         val close = editing >= .5f
                         Icon(if (close) SafariIcons.Close else SafariIcons.Tabs, null,
@@ -245,6 +250,20 @@ internal fun SafariAddressBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AddressCapsule(
+    press: MutableInteractionSource, compact: Boolean, compression: Float, editing: Float, height: Dp,
+    content: @Composable RowScope.() -> Unit,
+) {
+    // Keep the text and the full-size action targets stationary when the glass compresses.
+    Box(Modifier.fillMaxWidth()) {
+        Box(Modifier.matchParentSize().pressFeedback(press, if (compact) .962f else .976f)
+            .glass(4.dp - 1.5.dp * compression, editing).testTag("address_capsule"))
+        Row(Modifier.fillMaxWidth().heightIn(min = height).clip(CircleShape),
+            verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
 

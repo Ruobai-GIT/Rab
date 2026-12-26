@@ -1,16 +1,14 @@
 package dev.m0browser.ui
 
 import android.app.Activity
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -27,15 +25,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,23 +99,17 @@ internal fun SegmentPicker(
 ) {
     val colors = MaterialTheme.colorScheme
     val highlight = RoundedCornerShape(22.dp)
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    val indicator = animateFloatAsState(selected.toFloat(), spring(dampingRatio = .9f, stiffness = 510f),
-        label = "selected segment")
     Box(modifier.selectableGroup().clip(highlight).background(colors.onSurface.copy(alpha = .09f)).padding(3.dp)) {
-        Box(Modifier.matchParentSize()) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(1f / labels.size).graphicsLayer {
-                translationX = indicator.value * size.width * direction
-            }.shadow(2.dp, highlight).background(colors.surface, highlight))
-        }
+        SegmentHighlight(selected, labels.size, colors.surface)
         Row(Modifier.fillMaxWidth()) {
             labels.forEachIndexed { index, label ->
                 val active = index == selected
+                val source = remember { MutableInteractionSource() }
                 Box(Modifier.weight(1f).clip(highlight)
-                    .selectable(selected = active, role = Role.Tab) { onSelect(index) }
+                    .selectable(active, source, indication = null, role = Role.Tab) { onSelect(index) }
                     .heightIn(min = 42.dp).padding(horizontal = 6.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center) {
-                    Text(label, fontSize = 14.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    Text(label, Modifier.pressFeedback(source), fontSize = 14.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                         color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

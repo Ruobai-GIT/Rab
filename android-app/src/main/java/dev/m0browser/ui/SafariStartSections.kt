@@ -5,10 +5,10 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -24,10 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.m0browser.browser.core.TabInfoDto
 import kotlin.math.abs
@@ -116,21 +114,15 @@ internal class SectionSlide(initial: StartSection) {
 }
 
 @Composable
-internal fun StartSectionPicker(section: StartSection, modifier: Modifier, onSelect: (StartSection) -> Unit) {
+internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modifier: Modifier, onSelect: (StartSection) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    val cursor = animateFloatAsState(section.ordinal.toFloat(), tween(SafariMotion.sectionMs, easing = SafariMotion.section),
-        label = "start selection")
-    Box(modifier.glass(3.dp).selectableGroup().testTag("start_sections")) {
-        // One continuous selection, with fixed touch targets even while changing direction.
-        Box(Modifier.matchParentSize()) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(1f / StartSection.entries.size).graphicsLayer {
-                translationX = cursor.value * size.width * direction
-            }.padding(4.dp).background(colors.background, CircleShape))
-        }
+    Box(modifier.glass(3.dp).background(colors.onSurface.copy(.06f))
+        .selectableGroup().testTag("start_sections").scrubSections(scrub, section, onSelect)) {
+        SegmentHighlight(section.ordinal, StartSection.entries.size, colors.background, 4.dp, scrub)
         Row(Modifier.fillMaxWidth()) {
             StartSection.entries.forEach { item ->
                 val source = remember { MutableInteractionSource() }
+                val pressed = source.collectIsPressedAsState()
                 val active = item == section
                 val weight = animateFloatAsState(if (active) 1f else 0f, tween(145), label = "section icon")
                 Box(Modifier.weight(1f).height(48.dp).testTag(item.tag)
@@ -138,8 +130,10 @@ internal fun StartSectionPicker(section: StartSection, modifier: Modifier, onSel
                     contentAlignment = Alignment.Center) {
                     Icon(item.icon, item.title, Modifier.size(if (item == StartSection.Reading) 26.dp else 20.dp)
                         .pressFeedback(source, .88f).graphicsLayer {
-                            alpha = .74f + .26f * weight.value
-                            scaleX = .96f + .04f * weight.value
+                            val coverage = scrub.position?.let { (1f - abs(it - item.ordinal)).coerceAtLeast(0f) }
+                                ?: weight.value
+                            alpha = if (pressed.value && !active) .51f else .71f + .29f * coverage
+                            scaleX = .96f + .06f * coverage
                             scaleY = scaleX
                         }, colors.onSurface)
                 }

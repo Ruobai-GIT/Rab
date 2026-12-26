@@ -321,6 +321,93 @@ class SafariUiTest {
         assertEquals(scrolled, firstFavoriteY(), 1f)
     }
 
+    @Test
+    fun slidingTheSelectedSectionPreviewsWithoutSwitchingUntilRelease() {
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val origin = bounds("start_home").center
+        val end = bounds("history").center
+        val step = (end - origin) / 3f
+        val top = bounds("start_sections")
+        val bar = bounds("address_capsule")
+        val resting = bounds("section_highlight")
+        fun onHome() {
+            rule.onNodeWithTag("start_home").assertIsSelected()
+            rule.onNodeWithTag("start_content").assertIsDisplayed()
+            rule.onNodeWithTag("library_sheet").assertDoesNotExist()
+            rule.onNodeWithTag("tab_overview").assertDoesNotExist()
+            rule.onNodeWithTag("cancel_edit").assertDoesNotExist()
+            assertEquals(top, bounds("start_sections"))
+            assertEquals(bar, bounds("address_capsule"))
+        }
+        fun downAndMove() {
+            rule.onRoot().performTouchInput { down(origin); moveTo(origin + step * 1.8f, 90L) }
+        }
+        val samples = mutableListOf("index,expectedX,actualX,width,height")
+        rule.onRoot().performTouchInput { down(origin) }
+        try {
+            for (i in 0..6) {
+                val point = origin + step * (i * .5f)
+                if (i > 0) rule.onRoot().performTouchInput { moveTo(point, 40L) }
+                onHome()
+                val pill = bounds("section_highlight")
+                assertEquals(point.x, pill.center.x, 3f)
+                assertTrue("expected lift: $pill vs $resting", pill.height > resting.height)
+                samples.add(listOf(i, point.x, pill.center.x, pill.width, pill.height).joinToString(","))
+                frame("55-scrub-0$i")
+            }
+        } finally { rule.onRoot().performTouchInput { up() } }
+        rule.onNodeWithTag("history").assertIsSelected()
+        rule.onNodeWithTag("content_history").assertIsDisplayed()
+        rule.onNodeWithTag("library_sheet").assertDoesNotExist()
+        assertEquals(end.x, bounds("section_highlight").center.x, 2f)
+        frame("55-scrub-07")
+        if (captureMotion) File(reports, "section-scrub.csv").writeText(samples.joinToString("\n"))
+        // Reverse a committed selection, then try touch cancel, leaving the track, multitouch and Back.
+        rule.onRoot().performTouchInput { down(end); moveTo(origin, 135L); up() }
+        onHome()
+        downAndMove()
+        rule.onRoot().performTouchInput { cancel() }
+        onHome()
+        downAndMove()
+        rule.onRoot().performTouchInput { moveTo(end + Offset(0f, top.height * 2f), 64L); up() }
+        onHome()
+        downAndMove()
+        rule.onRoot().performTouchInput { down(1, end); up(1); up(0) }
+        onHome()
+        for (tag in listOf("tabs_button", "address_bar")) {
+            val other = bounds(tag).center
+            downAndMove()
+            rule.onRoot().performTouchInput {
+                down(1, other)
+                if (tag == "tabs_button") { up(1); up(0) } else { up(0); up(1) }
+            }
+            onHome()
+        }
+        downAndMove()
+        rule.waitForIdle()
+        M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onRoot().performTouchInput { up() }
+        onHome()
+        assertEquals(resting, bounds("section_highlight"))
+        val center = (origin + end) / 2f
+        val radius = (end - origin).getDistance() / 2f
+        // Back cancels even a stationary hold until all fingers have lifted.
+        rule.onRoot().performTouchInput { down(0, origin) }
+        M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onRoot().performTouchInput { down(1, end) }
+        touchPair(center, radius * .42f, duration = 155L)
+        releasePair()
+        onHome()
+        // A fresh pinch that starts on the selector before horizontal slop belongs to the overview.
+        touchPair(center, radius, start = true)
+        touchPair(center, radius * .42f, duration = 155L)
+        releasePair()
+        rule.onNodeWithTag("tab_overview").assertIsDisplayed()
+        click("tabs_done")
+        onHome()
+        assertEquals(tabId, host.currentSnapshot().selectedTabId)
+    }
+
     private fun touchPair(midpoint: Offset, halfSpan: Float, start: Boolean = false, duration: Long = 60L) {
         val delta = Offset(halfSpan, 0f)
         rule.onRoot().performTouchInput {
@@ -1620,6 +1707,27 @@ class SafariUiTest {
         assertEquals(top, bounds("start_sections"))
         assertEquals(bar, bounds("address_capsule"))
         frame("23-scrolled")
+        val address = bounds("address_bar")
+        val menu = bounds("page_menu")
+        val voice = bounds("voice_search")
+        rule.onRoot().performTouchInput { down(address.center) }
+        val held = try {
+            rule.waitForIdle()
+            assertEquals(address, bounds("address_bar"))
+            assertEquals(menu, bounds("page_menu"))
+            assertEquals(voice, bounds("voice_search"))
+            frame("56-address-held")
+            bounds("address_capsule")
+        } finally { rule.onRoot().performTouchInput { cancel() } }
+        assertTrue("pressed glass did not compress: $held vs $bar", held.width < bar.width)
+        assertEquals(bar.center.x, held.center.x, 1f)
+        assertEquals(bar.center.y, held.center.y, 1f)
+        assertEquals(bar, bounds("address_capsule"))
+        assertEquals(address, bounds("address_bar"))
+        rule.onNodeWithTag("cancel_edit").assertDoesNotExist()
+        frame("56-address-released")
+        if (captureMotion) File(reports, "address-press.txt").writeText(
+            "initialWidth=${bar.width}\nheldWidth=${held.width}\nrestoredWidth=${bounds("address_capsule").width}\n")
         val restingHint = bounds("start_search_hint")
         val geometry = StringBuilder("phase,ms,left,width,bottom,hintLeft,hintCenterY\n")
         val sampling = captureMotion && ValueAnimator.areAnimatorsEnabled()

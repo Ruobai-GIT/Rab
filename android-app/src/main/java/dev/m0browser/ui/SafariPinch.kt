@@ -31,11 +31,12 @@ internal data class PinchTarget(
 @Suppress("DEPRECATION") // WebView.canZoomOut is a capability check without changing scale.
 internal fun Modifier.overviewPinch(
     motion: OverviewMotion, model: BrowserViewModel, session: OverviewSession?, viewport: State<Rect>,
-    controls: IntState, enabled: Boolean, placeholder: Boolean,
+    controls: IntState, enabled: Boolean, placeholder: Boolean, scrub: SectionScrub,
 ): Modifier {
     val grid by rememberUpdatedState(session)
     val allowed by rememberUpdatedState(enabled)
     val startPage by rememberUpdatedState(placeholder)
+    val selector by rememberUpdatedState(scrub)
     return pointerInput(motion, model) {
         val slop = viewConfiguration.touchSlop
         val minSpan = 28.dp.toPx()
@@ -59,7 +60,7 @@ internal fun Modifier.overviewPinch(
                 if (!finger.pressed || (finger.position - down.position).getDistance() > slop) return@awaitEachGesture
                 event = awaitPointerEvent(pass)
             }
-            if (event.changes.size != 2 || event.changes.any { !it.pressed || it.type != PointerType.Touch }) {
+            if (selector.cancelledByBack || event.changes.size != 2 || event.changes.any { !it.pressed || it.type != PointerType.Touch }) {
                 return@awaitEachGesture
             }
             val a = event.changes[0].position

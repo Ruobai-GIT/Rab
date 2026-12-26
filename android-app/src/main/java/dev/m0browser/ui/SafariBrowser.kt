@@ -78,6 +78,7 @@ internal fun SafariBrowser(
     val restore = state.paused
     val start = !restore && url.isBlank() && tab?.loading != true && state.pageError == null
     val sections = rememberSaveable(saver = StartSections.Saver) { StartSections() }
+    val scrub = remember(tab?.tabId, start) { SectionScrub() }
     val startLists = rememberSaveableStateHolder()
     // A section tap can precede the first selected tab during cold start. Never
     // restore an early tap into a web page, a private tab or another session.
@@ -175,7 +176,8 @@ internal fun SafariBrowser(
             .liftToOverview(motion, addressTarget, canGesture && !state.showTabsPanel && (atRest || motion.dragging)) {
                 model.toggleTabsPanel(true)
             }
-            .overviewPinch(motion, model, session, viewport, reservedHeight, canGesture, start || restore)) {
+            .overviewPinch(motion, model, session, viewport, reservedHeight, canGesture, start || restore, scrub)
+            .guardSectionScrub(scrub)) {
             // Never leave an outgoing private grid underneath a normal page (or vice versa).
             val sameGroup = session?.privateGroup == privateMode
             if (session != null && (state.showTabsPanel || sameGroup)) {
@@ -235,7 +237,7 @@ internal fun SafariBrowser(
                                             sections.track(tab)
                                             startLists.removeState("initial")
                                         }
-                                        SafariStartPage(state, model, prefs, section, onSelect = ::selectSection) {
+                                        SafariStartPage(state, model, prefs, section, scrub, onSelect = ::selectSection) {
                                             model.showPanel(BrowserPanel.Start)
                                         }
                                     }
