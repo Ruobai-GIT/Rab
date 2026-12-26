@@ -151,10 +151,13 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         private set
     var release by mutableIntStateOf(0)
         private set
+    var rebound: PinchTarget? = null
+        private set
     private var speed = 0f
     private var fromGesture = false
 
     fun begin(card: String? = null) {
+        rebound = null
         gestureBack.isEnabled = true
         dragging = true
         spreadId = card
@@ -164,8 +167,9 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         if (dragging) progress.floatValue = fraction.coerceIn(0f, 1f)
     }
 
-    fun finish(velocity: Float = 0f) {
+    fun finish(velocity: Float = 0f, retry: PinchTarget? = null) {
         if (!dragging) return
+        rebound = retry
         dragging = false
         speed = velocity
         fromGesture = true
@@ -175,6 +179,8 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
 
     suspend fun settle(open: Boolean) {
         if (dragging) return
+        // A second pinch can begin and finish before Compose cancels this animation.
+        val generation = release
         gestureBack.isEnabled = false
         val end = if (open) 1f else 0f
         val start = progress.floatValue
@@ -185,12 +191,13 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
                 else tween<Float>(if (open) SafariMotion.overviewMs else 295, easing = SafariMotion.travel)
             val velocity = if (manual && speed * (end - start) > 0f) speed.coerceIn(-5f, 5f) else 0f
             animate(start, end, initialVelocity = velocity, animationSpec = spec) { value, _ ->
-                if (!dragging) progress.floatValue = value.coerceIn(0f, 1f)
+                if (!dragging && generation == release) progress.floatValue = value.coerceIn(0f, 1f)
             }
         }
-        if (!dragging) {
+        if (!dragging && generation == release) {
             progress.floatValue = end
             spreadId = null
+            rebound = null
         }
     }
 }

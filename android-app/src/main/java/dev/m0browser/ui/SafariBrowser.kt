@@ -135,7 +135,10 @@ internal fun SafariBrowser(
     } }
     var footerRaised by remember(page, tab?.navSeq) { mutableStateOf(false) }
     val chrome = updateTransition(draft != null, label = "browser controls")
-    val webIme = !start && !restore && draft == null && !chrome.currentState && keyboardOpen
+    // The address keyboard may outlive the editor transition. Only a focused document
+    // should resize or stop observing scroll while the system keyboard is visible.
+    val webIme = !start && !restore && draft == null && !chrome.currentState && keyboardOpen &&
+        page?.webView?.hasFocus() == true
     val collapse = rememberBarCollapse(page?.webView, url, !start && !restore && !wide, active || draft != null || webIme)
     val edit = chrome.animateFloat(transitionSpec = {
         tween(if (targetState) 255 else 225, easing = SafariMotion.edit)

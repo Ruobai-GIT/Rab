@@ -18,6 +18,12 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.dp
 import dev.m0browser.BrowserViewModel
 
+/** A new two-finger gesture may catch a spring returning to this exact page or card. */
+internal data class PinchTarget(
+    val selectedId: String?, val navigation: ULong?, val privateGroup: Boolean,
+    val cardId: String?, val cardNavigation: ULong?,
+)
+
 /** Measure both contacts in stationary window coordinates. A zoomed WebView owns the
  * entire pinch, even if it reaches minimum zoom part way through. For a fresh pinch
  * at the minimum, wait for the direction before cancelling native touch handling. */
@@ -39,7 +45,8 @@ internal fun Modifier.overviewPinch(
             if (down.type != PointerType.Touch || !allowed || motion.dragging) return@awaitEachGesture
             val origin = model.uiState.value
             val opening = !origin.showTabsPanel
-            if (motion.progress.floatValue != (if (opening) 0f else 1f)) return@awaitEachGesture
+            val rest = if (opening) 0f else 1f
+            val returning = if (motion.progress.floatValue == rest) null else motion.rebound ?: return@awaitEachGesture
             val overview = grid
             val original = origin.selectedTab
             // Keep the full screen for the animation, but exclude both floating controls
@@ -66,6 +73,9 @@ internal fun Modifier.overviewPinch(
             }?.key
             if (opening && (!pageArea.contains(b) || !pageArea.contains(a) ||
                     (!startPage && model.selectedView()?.webView?.canZoomOut() == true))) return@awaitEachGesture
+            val target = PinchTarget(original?.tabId, original?.navSeq,
+                if (opening) original?.mode == 1u else group == true, card,
+                card?.let { id -> origin.tabs.firstOrNull { it.tabId == id }?.navSeq })
             fun valid(): Boolean {
                 val state = model.uiState.value
                 val current = state.selectedTab
@@ -74,16 +84,20 @@ internal fun Modifier.overviewPinch(
                     state.downloadOffer != null) return false
                 return if (opening) true else card != null && grid === overview && overview != null &&
                     overview.canSpread && overview.privateGroup == group && overview.closingId == null && !overview.adding &&
-                    overview.tiles.containsKey(card) && state.tabs.any { it.tabId == card && (it.mode == 1u) == group }
+                    overview.tiles.containsKey(card) && state.tabs.any {
+                        it.tabId == card && it.navSeq == target.cardNavigation && (it.mode == 1u) == group
+                    }
             }
             // Do not forward two simultaneous taps to adjacent cards, links or close buttons.
             var owned = !opening || startPage
-            var cancelled = span < minSpan || !valid()
+            var cancelled = span < minSpan || !valid() || (returning != null && returning != target)
             var tracking = false
             val travel = if (opening) (span * .64f).coerceAtLeast(58.dp.toPx())
                 else (span * 1.18f).coerceIn(92.dp.toPx(), 195.dp.toPx())
             val tracker = VelocityTracker()
             var amount = 0f
+            var base = 0f
+            var pull = 0f
             try {
                 while (true) {
                     val changes = event.changes
@@ -97,11 +111,17 @@ internal fun Modifier.overviewPinch(
                             cancelled = true
                         } else if (tracking || delta > slop) {
                             if (!tracking) {
+                                // Keep the spring running while the second finger lands. Read the
+                                // displayed position only once the new direction is unambiguous.
+                                val current = motion.progress.floatValue
+                                if (current != rest && motion.rebound != target) break
+                                base = if (opening) current else 1f - current
                                 tracking = true
                                 owned = true
                                 motion.begin(card)
                             }
-                            amount = ((delta - slop) / travel).coerceIn(0f, .97f)
+                            pull = (delta - slop) / travel
+                            amount = (base + pull).coerceIn(0f, .97f)
                             val position = if (opening) amount else 1f - amount
                             motion.drag(position)
                             tracker.addPosition(changes.first().uptimeMillis, Offset(position * travel, 0f))
@@ -113,9 +133,9 @@ internal fun Modifier.overviewPinch(
                         tracker.addPosition(changes.first().uptimeMillis, Offset(motion.progress.floatValue * travel, 0f))
                         val speed = tracker.calculateVelocity().x / travel
                         val forward = if (opening) speed else -speed
-                        val commit = released && (amount >= .42f || (amount > .16f && forward > 2.2f)) &&
+                        val commit = released && pull > .06f && (amount >= .42f || (amount > .16f && forward > 2.2f)) &&
                             (forward > -2.5f || amount >= .75f)
-                        motion.finish(if (released) speed else 0f)
+                        motion.finish(if (released) speed else 0f, if (released && !commit) target else null)
                         tracking = false
                         if (commit) {
                             if (opening) model.toggleTabsPanel(true)

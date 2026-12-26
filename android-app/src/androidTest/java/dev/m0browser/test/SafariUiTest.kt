@@ -433,6 +433,61 @@ class SafariUiTest {
     }
 
     @Test
+    fun twoShortPinchesCanCatchTheReturningPageAndCard() {
+        val url = TestPages.BASE + "p9727.html"
+        visit(url)
+        val view = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(tabId)?.webView) }
+        val sequence = host.currentSnapshot().tabs.single { it.isSelected }.navSeq
+        M0TestSupport.evalJsBlocking(host, tabId, """
+            document.body.style='margin:0;background:#e8fbfa';
+            document.body.innerHTML='<div style="padding:8vw;background:#16495a;color:white;font:8vw sans-serif">Estuary</div>';
+        """.trimIndent())
+        awaitDraw(view)
+        val animated = ValueAnimator.areAnimatorsEnabled()
+        fun twice(point: Offset, from: Float, to: Float, label: String) {
+            // Hold the first position long enough to rule out a velocity commit. Each
+            // movement alone is shorter than the distance needed to switch views.
+            rule.mainClock.autoAdvance = false
+            try {
+                repeat(2) { i ->
+                    touchPair(point, from, start = true)
+                    touchPair(point, to, duration = 12L)
+                    touchPair(point, to, duration = 128L)
+                    rule.mainClock.advanceTimeByFrame()
+                    if (animated) frame("52-$label-$i")
+                    releasePair()
+                    if (i == 0) {
+                        if (animated) {
+                            rule.mainClock.advanceTimeBy(48)
+                            rule.onNodeWithTag("tab_overview").assertExists()
+                            assertTrue(M0TestSupport.runOnMainSyncReturn { view.isShown })
+                            frame("52-$label-rebound")
+                        } else {
+                            // With system animations disabled each short gesture stands alone.
+                            rule.mainClock.advanceTimeBy(600)
+                        }
+                    }
+                }
+            } finally { rule.mainClock.autoAdvance = true }
+            rule.waitForIdle()
+        }
+        val screen = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        twice(screen.center, screen.width * .36f, screen.width * .27f, "pinch")
+        if (!animated) {
+            rule.onNodeWithTag("tab_overview").assertDoesNotExist()
+            click("tabs_button")
+        }
+        val tile = rule.onNodeWithTag("preview_$tabId", useUnmergedTree = true).assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        twice(tile.center, tile.width * .16f, tile.width * .27f, "spread")
+        if (!animated) click("tabs_done")
+        rule.onNodeWithTag("tab_overview").assertDoesNotExist()
+        awaitPage(url)
+        assertEquals(sequence, host.currentSnapshot().tabs.single { it.isSelected }.navSeq)
+        assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView === view })
+    }
+
+    @Test
     fun spreadSelectsOnlyTheTouchedCardAfterRelease() {
         val url = TestPages.BASE + "p9722.html"
         visit(url)
@@ -456,6 +511,23 @@ class SafariUiTest {
             .fetchSemanticsNode().boundsInRoot
         val point = target.center + Offset(0f, target.height * .10f)
         val radius = target.width * .15f
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            val adjacent = rule.onNodeWithTag("tab_card_$other").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val otherPoint = adjacent.center + Offset(0f, adjacent.height * .10f)
+            rule.mainClock.autoAdvance = false
+            try {
+                touchPair(point, radius, start = true)
+                touchPair(point, radius * 1.6f, duration = 140L)
+                releasePair()
+                rule.mainClock.advanceTimeBy(48)
+                // A large spread on another card must not steal this card's rebound.
+                touchPair(otherPoint, radius, start = true)
+                touchPair(otherPoint, radius * 2.6f, duration = 16L)
+                releasePair()
+            } finally { rule.mainClock.autoAdvance = true }
+            rule.onNodeWithTag("tab_card_$tabId").assertIsDisplayed()
+            assertEquals(other, host.currentSnapshot().selectedTabId)
+        }
         frame("40-other-00")
         touchPair(point, radius, start = true)
         touchPair(point, radius * 1.24f)
@@ -543,12 +615,25 @@ class SafariUiTest {
         rule.onNodeWithTag("tab_overview").assertDoesNotExist()
         assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView === view })
         frame("06-return")
+        val pageHeight = M0TestSupport.runOnMainSyncReturn { view.height }
+        M0TestSupport.evalJsBlocking(host, tabId, "document.body.style.height='6000px'")
+        awaitDraw(view)
         click("address_bar")
         rule.awaitAddressControl("address_go")
         frame("07-edit")
         click("cancel_edit")
-        M0TestSupport.evalJsBlocking(host, tabId, "document.body.style.height='6000px'; window.scrollTo(0, 300)")
-        rule.waitUntil(10_000L) { rule.onAllNodesWithTag("tabs_button").fetchSemanticsNodes().isEmpty() }
+        rule.awaitAddressControl("tabs_button")
+        assertEquals(pageHeight, M0TestSupport.runOnMainSyncReturn { view.height })
+        M0TestSupport.evalJsBlocking(host, tabId, "window.scrollTo(0, 300)")
+        M0TestSupport.waitUntil("compact controls after cancelling address input", 10_000L) {
+            rule.waitForIdle()
+            val compact = rule.onAllNodesWithTag("tabs_button").fetchSemanticsNodes().isEmpty()
+            rule.runOnIdle {
+                assertTrue("compact=$compact y=${view.scrollY} height=${view.height} focus=${view.hasFocus()}",
+                    compact && view.scrollY > 0 && view.height == pageHeight)
+                true
+            }
+        }
         val touch = rule.onNodeWithTag("address_bar").fetchSemanticsNode().boundsInRoot
         val capsule = rule.onNodeWithTag("address_capsule", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val density = rule.activity.resources.displayMetrics.density
@@ -1409,6 +1494,48 @@ class SafariUiTest {
             assertEquals(windowHeight, webTop() + M0TestSupport.runOnMainSyncReturn { web.height })
             File(reports, "web-keyboard.txt").writeText(
                 "top=$webOrigin\nbottom=$webBottom\nbarTop=$barTop\nkeyboard=$webKeyboard\nrestored=$windowHeight\n")
+            // A dark compact pill over a bright page makes a stray opaque bottom band visible.
+            M0TestSupport.evalJsBlocking(host, tabId, """
+                document.body.style='margin:0;height:350vh;color:#fff;font-family:sans-serif';
+                document.body.innerHTML='<div style="position:fixed;inset:0;background:linear-gradient(90deg,#237977,#3d6193 55%,#7f659e)">'+
+                  '<div style="padding:12vw 7vw;background:#131c29;font-size:4vw">夜航日志 &nbsp; / &nbsp; 08'+
+                  '<h1 style="margin:16vw 0 0;font-size:10vw">潮汐</h1></div>'+
+                  '<div style="height:65vw;background:radial-gradient(circle at 73% 30%,#ffe2af 0 6%,transparent 6.5%),linear-gradient(164deg,#252f4a 51%,#426391 51% 63%,transparent 63%)"></div></div>';
+            """.trimIndent())
+            awaitDraw(web)
+            // Exercise an immediate scroll while the address keyboard is still dismissing.
+            val changes = mutableListOf<Int>()
+            val observer = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop) changes.add(bottom - top)
+            }
+            M0TestSupport.runOnMainSync { web.addOnLayoutChangeListener(observer) }
+            try {
+                click("address_bar")
+                rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
+                click("cancel_edit")
+                M0TestSupport.evalJsBlocking(host, tabId, "window.scrollTo(0,innerHeight)")
+                rule.waitUntil(10_000L) {
+                    keyboardHeight() == 0 && M0TestSupport.runOnMainSyncReturn { web.scrollY > 0 }
+                }
+                rule.runOnIdle {
+                    assertTrue("address keyboard resized the document: $changes", changes.isEmpty())
+                }
+            } finally {
+                M0TestSupport.runOnMainSync { web.removeOnLayoutChangeListener(observer) }
+            }
+            rule.waitUntil(10_000L) { rule.onAllNodesWithTag("tabs_button").fetchSemanticsNodes().isEmpty() }
+            rule.waitForIdle()
+            awaitDraw(web)
+            val compactBar = bounds("address_capsule")
+            assertTrue(compactBar.height < resting.height)
+            frame("53-dark-compact") { image ->
+                for (y in listOf(compactBar.center.y.toInt(), image.height - 1)) {
+                    val left = image.getPixel(image.width / 40, y)
+                    val right = image.getPixel(image.width * 39 / 40, y)
+                    assertTrue("masked left edge at $y", Color.green(left) - Color.red(left) > 55)
+                    assertTrue("masked right edge at $y", Color.blue(right) - Color.green(right) > 35)
+                }
+            }
             return
         }
         val bar = bounds("address_capsule")
