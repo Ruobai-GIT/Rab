@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -65,6 +66,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState != null && Build.VERSION.SDK_INT >= 35) {
+            // A relaunch can reuse the old view root with a new window's default inset listener.
+            // Clear it before decor installation, after which Android 15 enforces edge-to-edge
+            // and ignores setDecorFitsSystemWindows. Compose owns the safe areas below.
+            @Suppress("DEPRECATION")
+            window.setDecorFitsSystemWindows(false)
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT))
         window.isNavigationBarContrastEnforced = false

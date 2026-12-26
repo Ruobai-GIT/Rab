@@ -33,11 +33,14 @@ import kotlin.math.roundToInt
 /** Observe a single overscroll on the stationary parent. Leave ordinary WebView scrolling,
  * native zoom and two-finger overview events alone. Short documents can be lifted too. */
 @Composable
-internal fun Modifier.footerGesture(view: WebView?, enabled: Boolean, raised: Boolean, onChange: (Boolean) -> Unit): Modifier {
+internal fun Modifier.footerGesture(
+    view: WebView?, navSeq: ULong?, enabled: Boolean, raised: Boolean, onChange: (Boolean) -> Unit,
+): Modifier {
     if (!enabled || view == null) return this
     val change by rememberUpdatedState(onChange)
     val isRaised by rememberUpdatedState(raised)
-    return pointerInput(view) {
+    // Chromium can reuse the same view when a link replaces the document mid-pull.
+    return pointerInput(view, navSeq) {
         val pass = PointerEventPass.Initial
         val travel = 32.dp.toPx()
         awaitEachGesture {

@@ -199,7 +199,8 @@ internal fun SafariBrowser(
                         // Chrome floats above the entire viewport, including the system gesture inset.
                         Box(Modifier.matchParentSize().onGloballyPositioned {
                             viewport.value = Rect(it.positionInRoot(), it.size.toSize())
-                        }.footerGesture(page?.webView, !start && !restore && canGesture && !active && !webIme, footerRaised) {
+                        }.footerGesture(page?.webView, tab?.navSeq,
+                            !start && !restore && canGesture && !active && !webIme, footerRaised) {
                             footerRaised = it
                         }) {
                             val flight = if (session == null) Modifier else Modifier

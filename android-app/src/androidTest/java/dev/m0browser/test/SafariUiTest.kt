@@ -209,8 +209,7 @@ class SafariUiTest {
     @Test
     fun startSectionsNavigateInPlaceAndRestoreScrollAndFocus() {
         val sections = listOf("start_home", "library", "reading", "history")
-        // Compare actual window positions across Activity recreation. A new Compose
-        // root may have a different origin on devices with a display cutout.
+        // Compare the window positions of the controls and the backdrop independently.
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
         fun firstFavoriteY() = rule.onAllNodesWithTag("favorite_tile").fetchSemanticsNodes().first().positionInWindow.y
         fun geometry(): String {
@@ -228,6 +227,7 @@ class SafariUiTest {
         rule.awaitAddressControl("tabs_button")
         val bar = bounds("address_capsule")
         val top = bounds("start_sections")
+        val initialRoot = rule.onRoot().fetchSemanticsNode().boundsInWindow
         val initial = geometry()
         fun selected(tag: String) {
             rule.waitForIdle()
@@ -299,6 +299,7 @@ class SafariUiTest {
             frame("47-section-restored")
             File(reports, "section-window.txt").writeText("before $initial\nafter ${geometry()}\n")
         }
+        assertEquals(geometry(), initialRoot, rule.onRoot().fetchSemanticsNode().boundsInWindow)
         selected("reading")
         M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
         selected("start_home")
@@ -952,6 +953,52 @@ class SafariUiTest {
         awaitPage(url)
     }
 
+    private fun assertDocument(image: Bitmap, y: Int) {
+        val left = image.getPixel(image.width / 50, y)
+        val right = image.getPixel(image.width * 49 / 50, y)
+        assertTrue("missing teal at $y: $left", Color.green(left) - Color.red(left) > 85 && Color.blue(left) > 105)
+        assertTrue("missing coral at $y: $right", Color.red(right) - Color.blue(right) > 95 && Color.red(right) > 160)
+    }
+
+    @Test
+    fun recreatedWindowDrawsWebContentUnderTheNavigationBar() {
+        rule.activityRule.scenario.recreate()
+        M0TestSupport.waitUntil("focused browser after recreation") {
+            rule.activity.isRealBridgeReadyForTest() && host.currentSnapshot().selectedTabId == tabId &&
+                M0TestSupport.runOnMainSyncReturn { rule.activity.hasWindowFocus() }
+        }
+        visit(TestPages.BASE + "p9726.html")
+        rule.awaitAddressControl("tabs_button")
+        val view = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(tabId)?.webView) }
+        M0TestSupport.evalJsBlocking(host, tabId, """
+            document.documentElement.style='background:linear-gradient(90deg,#238f99 50%,#ea9760 50%)';
+            document.body.style='margin:0;padding:12vw 7vw;color:white;font:5vw sans-serif';
+            document.body.innerHTML='ESTUARY &nbsp; / &nbsp; 05';
+        """.trimIndent())
+        awaitDraw(view)
+        val window = rule.activity.window
+        val bar = rule.onNodeWithTag("floating_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        val geometry = rule.runOnIdle {
+            assertFalse(window.isNavigationBarContrastEnforced)
+            val decor = window.decorView
+            val content = decor.findViewById<View>(android.R.id.content)
+            val xy = IntArray(2)
+            content.getLocationInWindow(xy)
+            val top = xy[1]
+            view.getLocationInWindow(xy)
+            mapOf("window" to decor.height, "contentTop" to top, "contentHeight" to content.height,
+                "webTop" to xy[1], "webBottom" to xy[1] + view.height)
+        }
+        val details = geometry.entries.joinToString("\n")
+        if (captureMotion) File(reports, "restored-edge.txt").writeText(details)
+        frame("51-edge-restored") { image ->
+            for (y in listOf(image.height / 4, bar.center.y.toInt(), image.height - 1)) assertDocument(image, y)
+        }
+        assertEquals(details, 0, geometry.getValue("contentTop"))
+        assertEquals(details, geometry.getValue("window"), geometry.getValue("contentHeight"))
+        assertEquals(details, geometry.getValue("window"), geometry.getValue("webBottom"))
+    }
+
     @Test
     fun floatingBarShowsDocumentToTheEdgeAndLetsFixedAndLastButtonsReceiveTaps() {
         visit(TestPages.BASE + "p9724.html")
@@ -970,12 +1017,6 @@ class SafariUiTest {
             xy[1] + view.height
         }
         fun bar() = rule.onNodeWithTag("floating_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        fun assertDocument(image: Bitmap, y: Int) {
-            val left = image.getPixel(image.width / 50, y)
-            val right = image.getPixel(image.width * 49 / 50, y)
-            assertTrue("missing teal at $y: $left", Color.green(left) - Color.red(left) > 85 && Color.blue(left) > 105)
-            assertTrue("missing coral at $y: $right", Color.red(right) - Color.blue(right) > 95 && Color.red(right) > 160)
-        }
         fun checkEdge(label: String) {
             rule.waitForIdle()
             assertEquals(full, pageBottom())
