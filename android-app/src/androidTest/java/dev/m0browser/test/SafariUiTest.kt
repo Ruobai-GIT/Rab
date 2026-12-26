@@ -12,6 +12,7 @@ import android.os.Looper
 import android.util.TypedValue
 import android.view.PixelCopy
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.WebView
@@ -1382,6 +1383,62 @@ class SafariUiTest {
         assertFalse(host.currentSnapshot().tabs.single { it.isSelected }.needsManualRetry)
     }
 
+    private fun checkRaisedAddressEdit(web: WebView, keyboardHeight: () -> Int) {
+        M0TestSupport.evalJsBlocking(host, tabId, """
+            document.body.insertAdjacentHTML('beforeend',
+              '<button id="next" style="position:fixed;right:8vw;bottom:3vw;width:32vw;height:12vw;border:0;border-radius:6vw;background:#ffedcb;color:#252f4a;font-size:4vw">下一篇</button>');
+            document.querySelector('#next').onclick=()=>window.nextTapped=true;
+            window.scrollTo(0,document.body.scrollHeight);
+        """.trimIndent())
+        awaitDraw(web)
+        rule.waitUntil(10_000L) { M0TestSupport.runOnMainSyncReturn { web.scrollY > 0 && !web.canScrollVertically(1) } }
+        click("address_bar") // Expand the compact pill first.
+        rule.awaitAddressControl("tabs_button")
+        pageAction("toggle_page_bottom")
+        val bar = rule.onNodeWithTag("floating_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+        val point = IntArray(2)
+        fun geometry(): Pair<Int, Int> {
+            web.getLocationInWindow(point)
+            return point[1] to web.height
+        }
+        val (top, height) = rule.runOnIdle { geometry() }
+        assertEquals(bar.top, (top + height).toFloat(), 2f)
+        val scroll = rule.runOnIdle { web.scrollY }
+        // Parent translations don't fire a layout change on the WebView itself.
+        val samples = mutableListOf<Pair<Int, Int>>()
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            samples.add(geometry())
+            true
+        }
+        val keyboard: Int
+        val density = rule.activity.resources.displayMetrics.density
+        M0TestSupport.runOnMainSync { web.viewTreeObserver.addOnPreDrawListener(listener) }
+        try {
+            rule.onNodeWithTag("address_bar").performTouchInput { tap() }
+            rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
+            rule.awaitAddressControl("cancel_edit")
+            keyboard = keyboardHeight()
+            frame("54-raised-edit")
+            rule.onNodeWithTag("cancel_edit").performTouchInput { tap() }
+            rule.waitUntil(10_000L) { keyboardHeight() == 0 }
+            rule.awaitAddressControl("tabs_button")
+            frame("54-raised-return")
+        } finally {
+            M0TestSupport.runOnMainSync { web.viewTreeObserver.removeOnPreDrawListener(listener) }
+        }
+        assertTrue("no window draws during keyboard transition", samples.isNotEmpty())
+        assertTrue("raised page moved during address edit: ${samples.distinct()}",
+            samples.all { (y, h) -> kotlin.math.abs(y - top) <= 2 && h == height })
+        assertEquals(top to height, rule.runOnIdle { geometry() })
+        assertEquals(scroll, rule.runOnIdle { web.scrollY })
+        val root = rule.onRoot().fetchSemanticsNode().boundsInWindow
+        rule.onRoot().performTouchInput { tap(Offset(root.width * .76f, bar.top - root.top - root.width * .09f)) }
+        M0TestSupport.waitForJsTrue(host, tabId, "window.nextTapped", "fixed action after address editing")
+        File(reports, "raised-edit.txt").writeText(
+            "top=$top\nheight=$height\nkeyboard=$keyboard\nbarTop=${bar.top}\nsamples=${samples.size}\n" +
+                "minTop=${samples.minOf { it.first }}\nmaxTop=${samples.maxOf { it.first }}\nfixedTapped=true\n")
+    }
+
     @Test
     fun startControlsStayPinnedWhileThePageScrollsAndTheEditorExpands() {
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -1536,6 +1593,7 @@ class SafariUiTest {
                     assertTrue("masked right edge at $y", Color.blue(right) - Color.green(right) > 35)
                 }
             }
+            checkRaisedAddressEdit(web, ::keyboardHeight)
             return
         }
         val bar = bounds("address_capsule")

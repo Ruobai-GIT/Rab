@@ -214,8 +214,7 @@ internal fun SafariBrowser(
                                 val document = key(page, tab?.navSeq) {
                                     Modifier.fillMaxSize().then(if (webIme) Modifier.imePadding() else Modifier)
                                         .testTag("document_viewport")
-                                        .floatingPage(footerRaised && draft == null && !chrome.currentState, webIme,
-                                            if (webIme || draft != null || chrome.currentState) controlsHeight else reservedHeight, progress)
+                                        .floatingPage(footerRaised, webIme, controlsHeight, progress)
                                 }
                                 AndroidView(factory = { webContainer }, modifier = document, update = {
                                     it.importantForAccessibility = if (active || draft != null) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

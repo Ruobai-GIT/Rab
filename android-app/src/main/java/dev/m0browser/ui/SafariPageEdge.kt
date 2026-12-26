@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.IntState
 import androidx.compose.runtime.State
@@ -24,6 +26,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
@@ -82,16 +85,21 @@ internal fun Modifier.footerGesture(
  * with the footer. With a web keyboard, resize from the bottom so the first field
  * stays visible. Extend just the document's last row under the floating controls. */
 @Composable
-internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, clearance: IntState, overview: State<Float>): Modifier {
+internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsHeight: IntState, overview: State<Float>): Modifier {
     val amount = animateFloatAsState(if (raised) 1f else 0f, tween(230, easing = SafariMotion.settle),
         label = "document end")
     val lifted by remember(amount) { derivedStateOf { amount.value > 0f } }
     if (!keyboard && !lifted) return this
+    val navigation = WindowInsets.navigationBars
+    val density = LocalDensity.current
     fun space(): Int {
-        if (keyboard) return clearance.intValue
+        // The address keyboard can outlast the editor animation. Keep a lifted page
+        // stationary behind both. A focused web field already has imePadding().
+        if (keyboard) return controlsHeight.intValue
+        val clearance = controlsHeight.intValue + navigation.getBottom(density)
         // Match the unshifted tab preview before the live document reaches its card.
         val visible = 1f - SafariMotion.hideControls(overview.value)
-        return (clearance.intValue * amount.value * visible).roundToInt()
+        return (clearance * amount.value * visible).roundToInt()
     }
     return clipToBounds().layout { measurable, constraints ->
         val reserve = if (keyboard) space().coerceAtMost(constraints.maxHeight) else 0
