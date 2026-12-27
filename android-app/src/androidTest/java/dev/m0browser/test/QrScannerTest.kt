@@ -10,17 +10,23 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.Bundle
 import android.provider.MediaStore
+import android.view.WindowManager
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,6 +86,12 @@ class QrScannerTest {
             assertEquals("$tag height", node.size.height.toFloat(), bounds.height, 1f)
             assertTrue("$tag $bounds outside $safe", bounds.left >= safe.left && bounds.top >= safe.top &&
                 bounds.right <= safe.right && bounds.bottom <= safe.bottom)
+            if (tag == "qr_album") {
+                InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+                    putString("scannerBounds", "window=$root safe=$safe album=$bounds clearancePx=" +
+                        (safe.bottom - bounds.bottom))
+                })
+            }
         }
         rule.onAllNodesWithTag("page_menu").assertCountEquals(0)
     }
@@ -88,11 +100,26 @@ class QrScannerTest {
         if (::tab.isInitialized) M0TestSupport.runOnMainSync { host.closeTab(tab) }
     }
 
-    private fun capture(name: String) {
+    private fun capture(name: String, action: String) {
         if (InstrumentationRegistry.getArguments().getString("captureMotion") != "true") return
         val dir = File(context.getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
-        val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        val button = rule.onNodeWithTag(action).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        rule.runOnIdle {
+            check(rule.activity.hasWindowFocus())
+            check(rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+            check(host.currentSnapshot().tabs.none { it.mode == 1u })
+        }
+        // The display compositor can still be showing the previous menu or spinner
+        // after semantics settle. Synchronize to the scanner window and verify the
+        // primary action has actually painted before saving the sample.
+        val bitmap = rule.onNodeWithTag("qr_scanner").captureToImage().asAndroidBitmap()
         try {
+            val y = button.center.y.toInt()
+            val blue = (button.left.toInt() until button.right.toInt()).count { x ->
+                val pixel = bitmap.getPixel(x, y)
+                Color.blue(pixel) > 190 && Color.blue(pixel) - Color.red(pixel) > 75
+            }
+            assertTrue("$name is missing the $action button", blue > button.width / 4)
             File(dir, name).outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { bitmap.recycle() }
     }
@@ -156,7 +183,8 @@ class QrScannerTest {
                 requireNotNull(resolver.openOutputStream(uri)).use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                 image.recycle()
             }
-            rule.onNodeWithTag("qr_album").performClick()
+            // Physical hit testing catches a covered button even when its semantics work.
+            rule.onNodeWithTag("qr_album").performTouchInput { click() }
             rule.waitUntil(10_000L) { monitor.requested }
             if (uri != null) rule.waitUntil(15_000L) {
                 rule.onAllNodesWithTag("qr_result").fetchSemanticsNodes().size == 1
@@ -195,7 +223,9 @@ class QrScannerTest {
             val finder = rule.onNodeWithTag("qr_finder").fetchSemanticsNode().boundsInWindow
             val album = rule.onNodeWithTag("qr_album").fetchSemanticsNode().boundsInWindow
             assertTrue("$finder should be beside $album", finder.right <= album.left || album.right <= finder.left)
-            capture("qr-landscape.png")
+            capture("qr-landscape.png", "qr_enable_camera")
+            pick(null)
+            assertUnchanged()
         } finally {
             rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
         }
@@ -209,12 +239,12 @@ class QrScannerTest {
     @Test fun selectedImageOpensOnlyAfterConfirmationAndDoesNotNeedCameraPermission() {
         val permission = context.checkSelfPermission(Manifest.permission.CAMERA)
         openScanner()
-        capture("qr-scanner.png")
+        capture("qr-scanner.png", "qr_enable_camera")
         pick(WEB_QR)
         rule.onNodeWithTag("qr_result").assertTextEquals(PAGE)
         rule.onNodeWithTag("qr_open").assertIsDisplayed()
         assertUnchanged()
-        capture("qr-result.png")
+        capture("qr-result.png", "qr_open")
         rule.onNodeWithTag("qr_open").performClick()
         rule.onAllNodesWithTag("qr_scanner").assertCountEquals(0)
         M0TestSupport.waitForJsTrue(host, tab, "location.href === '$PAGE'", "scan opened in current tab")
