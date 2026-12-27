@@ -40,6 +40,7 @@ internal fun Modifier.overviewPinch(
     return pointerInput(motion, model) {
         val slop = viewConfiguration.touchSlop
         val minSpan = 28.dp.toPx()
+        val followLimit = 64.dp.toPx()
         val pass = PointerEventPass.Initial
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
@@ -98,6 +99,7 @@ internal fun Modifier.overviewPinch(
             val tracker = VelocityTracker()
             var amount = 0f
             var base = 0f
+            var initialPan = Offset.Zero
             var pull = 0f
             try {
                 while (true) {
@@ -117,14 +119,22 @@ internal fun Modifier.overviewPinch(
                                 val current = motion.progress.floatValue
                                 if (current != rest && motion.rebound != target) break
                                 base = if (opening) current else 1f - current
+                                initialPan = if (current == rest) Offset.Zero else motion.pan
                                 tracking = true
                                 owned = true
                                 motion.begin(card)
                             }
                             pull = (delta - slop) / travel
-                            amount = (base + pull).coerceIn(0f, .97f)
+                            // Stay linear over the useful travel, then ease into the
+                            // destination without pinning the last part of a long pinch.
+                            val raw = (base + pull).coerceAtLeast(0f)
+                            val excess = raw - .84f
+                            amount = if (excess <= 0f) raw else .84f + .16f * excess / (.16f + excess)
                             val position = if (opening) amount else 1f - amount
-                            motion.drag(position)
+                            val movement = (changes[0].position + changes[1].position) / 2f - center
+                            val drift = movement * (.65f / (1f + movement.getDistance() * .65f / followLimit))
+                            val combined = initialPan + drift
+                            motion.drag(position, combined / maxOf(1f, combined.getDistance() / followLimit))
                             tracker.addPosition(changes.first().uptimeMillis, Offset(position * travel, 0f))
                         }
                     }

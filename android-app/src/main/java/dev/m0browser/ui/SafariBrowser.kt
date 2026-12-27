@@ -32,6 +32,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -125,6 +129,11 @@ internal fun SafariBrowser(
     }
     val viewport = remember { mutableStateOf(Rect.Zero) }
     val addressTarget = remember { mutableStateOf(Rect.Zero) }
+    val menuBounds = remember { mutableStateOf(Rect.Zero) }
+    val pageMenuOpen = state.panel == BrowserPanel.Page
+    val menuFocus = remember { FocusRequester() }
+    var buttonFocused by remember { mutableStateOf(false) }
+    var returnToButton by remember(tab?.tabId) { mutableStateOf(false) }
     val session = if (active) remember { OverviewSession(privateMode, viewport, motion) } else null
     val reservedHeight = remember { mutableIntStateOf(0) }
     val controlsHeight = remember { mutableIntStateOf(0) }
@@ -140,7 +149,7 @@ internal fun SafariBrowser(
     // should resize or stop observing scroll while the system keyboard is visible.
     val webIme = !start && !restore && draft == null && !chrome.currentState && keyboardOpen &&
         page?.webView?.hasFocus() == true
-    val collapse = rememberBarCollapse(page?.webView, url, !start && !restore && !wide, active || draft != null || webIme)
+    val collapse = rememberBarCollapse(page?.webView, url, !start && !restore && !wide, active || draft != null || webIme || pageMenuOpen)
     val edit = chrome.animateFloat(transitionSpec = {
         tween(if (targetState) 255 else 225, easing = SafariMotion.edit)
     }, label = "address edit") { if (it) 1f else 0f }
@@ -150,6 +159,12 @@ internal fun SafariBrowser(
         shrink.value != collapse.floatValue || (shrink.value > 0f && shrink.value < 1f)
     } }
     val controlsReady = !compact && !moving && !chrome.isRunning && !chrome.currentState && draft == null
+    LaunchedEffect(pageMenuOpen) {
+        if (!pageMenuOpen && returnToButton) {
+            returnToButton = false
+            if (controlsReady && !active && state.panel == null) menuFocus.requestFocus()
+        }
+    }
     BackHandler(enabled = !state.showTabsPanel && (active || draft != null || footerRaised || inLibrary || state.canGoBack || compact)) {
         when {
             active -> motion.finish()
@@ -189,7 +204,8 @@ internal fun SafariBrowser(
                 .zIndex(if (hidden) -1f else 0f)
                 .graphicsLayer { alpha = if (hidden) 0f else 1f }
                 .then(if (motion.dragging) Modifier.clearAndSetSemantics { } else Modifier.blockWhen(true))
-            Box(Modifier.fillMaxSize().then(surface)) {
+            val backdrop = rememberMenuBackdrop(pageMenuOpen && !privateMode && !active)
+            Box(Modifier.fillMaxSize().then(surface).menuBackdrop(backdrop).blockWhen(pageMenuOpen)) {
                 if (start && !privateMode) {
                     val background = if (session == null) Modifier else Modifier
                         .pageToTile(session, tab?.tabId, progress, wallpaper = true, placeholder = true)
@@ -219,7 +235,7 @@ internal fun SafariBrowser(
                                         .floatingPage(footerRaised, webIme, controlsHeight, progress)
                                 }
                                 AndroidView(factory = { webContainer }, modifier = document, update = {
-                                    it.importantForAccessibility = if (active || draft != null) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                    it.importantForAccessibility = if (active || draft != null || pageMenuOpen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                                         else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                                     it.visibility = if (start || restore || hidden) View.INVISIBLE else View.VISIBLE
                                 })
@@ -280,7 +296,14 @@ internal fun SafariBrowser(
                                         draft = TextFieldValue(text, TextRange(text.length))
                                     }
                                 },
-                                onPageMenu = { model.showPanel(BrowserPanel.Page) }, onReload = model::reload,
+                                onPageMenu = {
+                                    returnToButton = buttonFocused
+                                    model.showPanel(BrowserPanel.Page)
+                                },
+                                menuButton = Modifier.testTag("page_menu").onGloballyPositioned {
+                                    if (controlsReady) menuBounds.value = it.boundsInRoot()
+                                }.focusRequester(menuFocus).onFocusChanged { buttonFocused = it.isFocused },
+                                onReload = model::reload,
                                 downloadAction = { modifier, fallback -> key(tab?.tabId) { DownloadShortcut(state, model, modifier, fallback) } },
                                 onNew = { model.openNewTab(privateMode) }, onTabs = { model.toggleTabsPanel(true) },
                                 onBack = ::goBack, canGoBack = inLibrary || state.canGoBack,
@@ -303,7 +326,9 @@ internal fun SafariBrowser(
             } else if (offer != null && !active) key(offer) {
                 DownloadPrompt(offer, model)
             } else if (shown != null && !active && (shown != BrowserPanel.Downloads || tab != null)) key(tab?.tabId) {
-                BrowserSheet(shown, state, model, prefs, footerRaised) { footerRaised = !footerRaised }
+                if (shown == BrowserPanel.Page) {
+                    PagePopover(menuBounds.value, backdrop, state, model, footerRaised) { footerRaised = !footerRaised }
+                } else BrowserSheet(shown, state, model, prefs)
             }
         }
     }
@@ -313,7 +338,6 @@ internal fun SafariBrowser(
 @Composable
 private fun BrowserSheet(
     shown: BrowserPanel, state: BrowserUiState, model: BrowserViewModel, prefs: StartPreferences,
-    footerRaised: Boolean, toggleFooter: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -368,12 +392,10 @@ private fun BrowserSheet(
             when (page) {
                 BrowserPanel.Library -> SafariLibrary(state, model, { finish(page) }) { finish(page, it) }
                 BrowserPanel.Downloads -> DownloadPanel(state, model) { finish(page) }
-                BrowserPanel.Page, BrowserPanel.Start -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (page == BrowserPanel.Page) PageMenu(state, model, { finish(page, it) }, footerRaised, toggleFooter) {
-                        model.showPanel(BrowserPanel.Start)
-                    }
-                    else StartSettings(prefs) { finish(page) }
+                BrowserPanel.Start -> Column(Modifier.verticalScroll(rememberScrollState())) {
+                    StartSettings(prefs) { finish(page) }
                 }
+                BrowserPanel.Page -> Unit // The address button owns its anchored popover.
             }
         }
     }

@@ -17,6 +17,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
@@ -322,6 +323,53 @@ class SafariUiTest {
     }
 
     @Test
+    fun dragCanBeginOnAnySectionAndReverseBeforeCommitting() {
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val home = bounds("start_home").center
+        val books = bounds("library").center
+        val read = bounds("reading").center
+        val history = bounds("history").center
+        val tabs = bounds("tabs_button").center
+        val bar = bounds("address_capsule")
+        fun unchanged() {
+            rule.onNodeWithTag("start_home").assertIsSelected()
+            rule.onNodeWithTag("start_content").assertIsDisplayed()
+            rule.onNodeWithTag("tab_overview").assertDoesNotExist()
+            assertEquals(tabId, host.currentSnapshot().selectedTabId)
+            assertEquals(bar, bounds("address_capsule"))
+        }
+        // Holding an unselected slot lifts that slot. No list changes until release.
+        frame("60-drag-00")
+        rule.onRoot().performTouchInput { down(books) }
+        try {
+            val points = listOf(books, (books + read) / 2f, read, (read + history) / 2f, history,
+                (read + history) / 2f, read)
+            for ((index, point) in points.withIndex()) {
+                if (index > 0) rule.onRoot().performTouchInput { moveTo(point, 45L) }
+                unchanged()
+                assertEquals("finger over slot $index", point.x, bounds("section_highlight").center.x, 3f)
+                frame("60-drag-0" + (index + 1))
+            }
+        } finally { rule.onRoot().performTouchInput { up() } }
+        rule.onNodeWithTag("reading").assertIsSelected()
+        rule.onNodeWithTag("content_reading").assertIsDisplayed()
+        frame("60-drag-08")
+        rule.onRoot().performTouchInput { down(books); moveTo(history, 100L); up() }
+        rule.onNodeWithTag("history").assertIsSelected()
+        rule.onRoot().performTouchInput { tap(home) }
+        unchanged()
+        rule.onRoot().performTouchInput { down(history); moveTo(books, 110L); cancel() }
+        unchanged()
+        rule.onRoot().performTouchInput { down(read); moveTo(books, 110L); down(1, tabs); up(0); up(1) }
+        unchanged()
+        rule.onRoot().performTouchInput { down(history) }
+        M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onRoot().performTouchInput { moveTo(read, 75L); up() }
+        unchanged()
+        assertEquals(home.x, bounds("section_highlight").center.x, 3f)
+    }
+
+    @Test
     fun slidingTheSelectedSectionPreviewsWithoutSwitchingUntilRelease() {
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val origin = bounds("start_home").center
@@ -432,6 +480,15 @@ class SafariUiTest {
         rule.waitForIdle()
     }
 
+    private fun sampleRelease(name: String) {
+        rule.mainClock.autoAdvance = false
+        try {
+            releasePair()
+            sampleFlight(name, 1..14)
+        } finally { rule.mainClock.autoAdvance = true }
+        rule.waitForIdle()
+    }
+
     @Test
     fun pinchAndSpreadDriveTheLiveWebViewAndCancelWithoutNavigation() {
         val url = TestPages.BASE + "p9721.html"
@@ -450,6 +507,28 @@ class SafariUiTest {
         val ids = host.currentSnapshot().tabs.map { it.tabId }
         val sequence = host.currentSnapshot().tabs.single { it.isSelected }.navSeq
         frame("38-pinch-00")
+        // Translating a pair at constant span changes the position, not the zoom.
+        fun document() = rule.onNodeWithTag("document_viewport", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        touchPair(middle, 36 * step, start = true)
+        touchPair(middle, 24 * step)
+        try {
+            val held = document()
+            frame("63-drift-00")
+            for (i in 1..4) {
+                touchPair(middle + Offset(2 * step, -2 * step) * i.toFloat(), 24 * step, duration = 32)
+                frame("63-drift-0$i")
+            }
+            val moved = document()
+            assertTrue("missing centroid motion: $held -> $moved",
+                moved.center.x > held.center.x + step && moved.center.y < held.center.y - step)
+            touchPair(middle, 24 * step)
+            val returned = document()
+            assertEquals(held.center.x, returned.center.x, 2f)
+            assertEquals(held.center.y, returned.center.y, 2f)
+            frame("63-drift-05")
+        } finally { releasePair(cancelled = true) }
+        rule.onNodeWithTag("tab_overview").assertDoesNotExist()
         touchPair(middle, 36 * step, start = true)
         touchPair(middle, 31 * step, duration = 230)
         releasePair()
@@ -492,7 +571,7 @@ class SafariUiTest {
                 }
                 frame("38-pinch-" + i.toString().padStart(2, '0'))
             }
-        } finally { releasePair() }
+        } finally { sampleRelease("61-pinch-land") }
         rule.onNodeWithTag("tab_overview").assertIsDisplayed()
         val tile = rule.onNodeWithTag("preview_" + tabId, useUnmergedTree = true).assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
@@ -511,7 +590,7 @@ class SafariUiTest {
                 if (i == 6) assertTrue(M0TestSupport.runOnMainSyncReturn { view.isShown })
                 frame("39-spread-" + i.toString().padStart(2, '0'))
             }
-        } finally { releasePair() }
+        } finally { sampleRelease("62-spread-land") }
         awaitPage(url)
         rule.onNodeWithTag("tab_overview").assertDoesNotExist()
         frame("39-spread-11")
@@ -658,6 +737,13 @@ class SafariUiTest {
         for (step in 1..10) touchPair(window.center, window.width * (.35f - .026f * step), duration = 24L)
         releasePair()
         rule.waitUntil(5_000L) { M0TestSupport.runOnMainSyncReturn { view.scale < initialScale * 1.2f } }
+        rule.onNodeWithTag("tab_overview").assertDoesNotExist()
+        // When already at minimum zoom, outward movement still belongs to Chromium.
+        rule.waitUntil(5_000L) { M0TestSupport.runOnMainSyncReturn { !view.canZoomOut() } }
+        touchPair(window.center, window.width * .11f, start = true)
+        for (step in 1..10) touchPair(window.center, window.width * (.11f + .025f * step), duration = 24L)
+        releasePair()
+        rule.waitUntil(5_000L) { M0TestSupport.runOnMainSyncReturn { view.canZoomOut() && view.scale > initialScale * 1.2f } }
         rule.onNodeWithTag("tab_overview").assertDoesNotExist()
         assertTrue(M0TestSupport.runOnMainSyncReturn { view.isShown })
     }
@@ -810,6 +896,15 @@ class SafariUiTest {
             """.trimIndent())
             awaitDraw(view)
             frame("18-wide-web")
+            val trigger = rule.onNodeWithTag("page_menu").fetchSemanticsNode().boundsInRoot
+            click("page_menu")
+            val menu = rule.onNodeWithTag("page_popover").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("wide menu=$menu trigger=$trigger", menu.bottom < trigger.top && trigger.center.x in menu.left..menu.right)
+            rule.onNodeWithTag("new_private_button").performScrollTo().assertIsDisplayed()
+            frame("59-wide-menu")
+            rule.onNodeWithTag("page_popover").performSemanticsAction(SemanticsActions.Dismiss)
+            rule.waitForIdle()
+            assertEquals(trigger, rule.onNodeWithTag("page_menu").fetchSemanticsNode().boundsInRoot)
             val pageRatio = M0TestSupport.runOnMainSyncReturn { view.width.toFloat() / view.height }
             rule.mainClock.autoAdvance = false
             try {
@@ -995,6 +1090,117 @@ class SafariUiTest {
         rule.onNodeWithTag("address_go").assertDoesNotExist()
         rule.onNodeWithTag("tabs_button").assertIsDisplayed()
         awaitPage(url)
+    }
+
+    @Test
+    fun pageMenuOpensFromItsButtonAndReturnsWithoutTouchingThePage() {
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        fun back() = M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        val button = bounds("page_menu")
+        val address = bounds("address_capsule")
+        val tabs = bounds("tabs_button")
+        val window = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val density = rule.activity.resources.displayMetrics.density
+        val samples = mutableListOf("phase,left,top,width,height")
+        fun sample(phase: String, box: Rect) {
+            samples.add(listOf(phase, box.left, box.top, box.width, box.height).joinToString(","))
+        }
+        fun closed() {
+            rule.waitForIdle()
+            rule.onNodeWithTag("page_popover").assertDoesNotExist()
+            rule.onNodeWithTag("tab_overview").assertDoesNotExist()
+            rule.onNodeWithTag("cancel_edit").assertDoesNotExist()
+            assertEquals(button, bounds("page_menu"))
+            assertEquals(address, bounds("address_capsule"))
+            assertEquals(tabId, host.currentSnapshot().selectedTabId)
+        }
+        sample("button", button)
+        frame("56-open-000")
+        val animated = ValueAnimator.areAnimatorsEnabled()
+        rule.mainClock.autoAdvance = false
+        var entering: Rect? = null
+        try {
+            rule.onNodeWithTag("page_menu").performSemanticsAction(SemanticsActions.OnClick)
+            sampleFlight("56-open", 1..5)
+            if (animated) entering = bounds("page_popover")
+            sampleFlight("56-open", 6..19)
+        } finally { rule.mainClock.autoAdvance = true }
+        val menu = bounds("page_popover")
+        rule.onNodeWithTag("menu_edit_start").assertIsDisplayed()
+        rule.onNodeWithTag("new_private_button").assertIsDisplayed()
+        assertTrue("popover must float above $button: $menu", button.top - menu.bottom in density..(18 * density))
+        assertTrue(button.center.x in menu.left..menu.right && menu.left > window.left && menu.right < window.right)
+        assertTrue(menu.top > window.top && menu.width < window.width * .97f)
+        fun checkTravel(phase: String, moving: Rect) {
+            sample(phase, moving)
+            assertTrue("$phase $button -> $moving -> $menu", moving.width in button.width..menu.width &&
+                moving.height < menu.height && moving.center.y in menu.center.y..button.center.y)
+            val travel = (moving.width - button.width) / (menu.width - button.width)
+            val expected = button.center + (menu.center - button.center) * travel
+            assertEquals(expected.x, moving.center.x, 3f)
+            assertEquals(expected.y, moving.center.y, 5f)
+        }
+        entering?.let { checkTravel("opening", it) }
+        sample("open", menu)
+        frame("56-open-rest")
+        rule.mainClock.autoAdvance = false
+        try {
+            back()
+            sampleFlight("57-close", 1..6)
+            if (animated) checkTravel("closing", bounds("page_popover"))
+            sampleFlight("57-close", 7..14)
+        } finally { rule.mainClock.autoAdvance = true }
+        closed()
+        frame("57-close-rest")
+        // The outside tap lands exactly over a real button. It must only dismiss.
+        rule.onRoot().performTouchInput { tap(button.center) }
+        rule.onNodeWithTag("page_popover").assertIsDisplayed()
+        rule.onRoot().performTouchInput { tap(tabs.center) }
+        closed()
+        if (animated) {
+            click("page_menu")
+            rule.mainClock.autoAdvance = false
+            try {
+                back()
+                rule.mainClock.advanceTimeBy(64)
+                rule.onRoot().performTouchInput { tap(button.center) }
+            } finally { rule.mainClock.autoAdvance = true }
+            rule.onNodeWithTag("page_popover").assertIsDisplayed()
+            assertEquals(menu, bounds("page_popover"))
+            back()
+            closed()
+        }
+        // Establish a scrolled document, then check that a menu tap cannot follow
+        // a link, open the keyboard or change the size/position of the WebView.
+        visit(TestPages.BASE + "p9728.html")
+        val web = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(tabId)?.webView) }
+        M0TestSupport.evalJsBlocking(host, tabId, """
+            document.body.style='margin:0;height:5000px;background:linear-gradient(145deg,#156b70 28%,#92ccc6 28% 55%,#f1cf8f 55%) 0 0/100vw 100vh fixed';
+            document.body.innerHTML='<h1 style="position:fixed;top:12vh;left:7vw;color:white;font:10vw sans-serif">Tide pools</h1>';
+            window.scrollTo(0,300);
+        """.trimIndent())
+        awaitDraw(web)
+        rule.waitUntil(8_000L) { rule.onAllNodesWithTag("tabs_button").fetchSemanticsNodes().isEmpty() }
+        click("address_bar")
+        rule.awaitAddressControl("tabs_button")
+        fun geometry() = M0TestSupport.runOnMainSyncReturn { listOf(web.scrollY, web.width, web.height) }
+        val before = geometry()
+        assertTrue(before[0] > 0)
+        val trigger = bounds("page_menu")
+        click("page_menu")
+        val webMenu = bounds("page_popover")
+        assertTrue(webMenu.bottom < trigger.top && trigger.center.x in webMenu.left..webMenu.right)
+        assertEquals(before, geometry())
+        sample("web", webMenu)
+        frame("58-web-menu")
+        rule.onNodeWithTag("page_popover").performSemanticsAction(SemanticsActions.Dismiss)
+        rule.waitForIdle()
+        assertEquals(before, geometry())
+        assertEquals(trigger, bounds("page_menu"))
+        rule.onNodeWithTag("address_bar").performTouchInput { tap() }
+        rule.onNodeWithTag("address_bar").assertIsFocused()
+        click("cancel_edit")
+        if (captureMotion) File(reports, "menu-geometry.csv").writeText(samples.joinToString("\n"))
     }
 
     @Test
@@ -1544,6 +1750,13 @@ class SafariUiTest {
             val windowHeight = M0TestSupport.runOnMainSyncReturn { rule.activity.window.decorView.height }
             val density = rule.activity.resources.displayMetrics.density
             frame("29-dark-start")
+            click("page_menu")
+            rule.onNodeWithTag("menu_edit_start").assertIsDisplayed()
+            frame("59-dark-menu")
+            rule.onNodeWithTag("page_popover").performSemanticsAction(SemanticsActions.Dismiss)
+            rule.waitForIdle()
+            assertEquals(resting, bounds("address_capsule"))
+            assertEquals(0, keyboardHeight())
             for (tag in listOf("library", "reading", "history", "start_home")) {
                 click(tag)
                 rule.onNodeWithTag(tag).assertIsSelected()
@@ -1560,6 +1773,10 @@ class SafariUiTest {
                     val water = image.getPixel(image.width / 50, image.height - 6)
                     assertTrue("wallpaper masked at bottom: $water", Color.blue(water) - Color.red(water) >= 20)
                 }
+                click("page_menu")
+                frame("59-dark-glass")
+                rule.onNodeWithTag("page_popover").performSemanticsAction(SemanticsActions.Dismiss)
+                rule.waitForIdle()
             } finally {
                 pageAction("menu_edit_start")
                 rule.onNodeWithText("纯色").performScrollTo().performClick()

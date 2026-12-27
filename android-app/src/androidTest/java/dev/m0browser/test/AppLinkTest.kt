@@ -20,6 +20,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.content.ContextCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -183,7 +184,7 @@ class AppLinkTest {
     @Test fun keepingLinksOnTheWebForOneSiteCanBeReversed() {
         fun toggle(expected: String) {
             rule.onNodeWithTag("page_menu").performClick()
-            rule.onNodeWithTag("site_app_links").assertIsDisplayed().performClick()
+            rule.onNodeWithTag("site_app_links").performScrollTo().assertIsDisplayed().performClick()
             rule.onNodeWithTag("site_app_links").assertTextContains(expected)
             rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.Dismiss)

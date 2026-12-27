@@ -93,6 +93,7 @@ internal fun SafariAddressBar(
     onEdit: () -> Unit,
     onVoice: (String) -> Unit,
     onPageMenu: () -> Unit,
+    menuButton: Modifier,
     downloadAction: @Composable (Modifier, @Composable () -> Unit) -> Unit,
     onReload: () -> Unit,
     onNew: () -> Unit,
@@ -162,7 +163,7 @@ internal fun SafariAddressBar(
                     if (startHint && editing < 1f) {
                         Box(Modifier.width(48.dp * (1f - editing)).height(48.dp).then(action),
                             contentAlignment = Alignment.Center) {
-                            GlyphButton(SafariIcons.Page, "页面设置", Modifier.requiredSize(48.dp).testTag("page_menu"),
+                            GlyphButton(SafariIcons.Page, "页面设置", Modifier.requiredSize(48.dp).then(menuButton),
                                 size = 20.dp, onClick = onPageMenu)
                         }
                     }
@@ -170,7 +171,7 @@ internal fun SafariAddressBar(
                         AddressEditor(draft, onDraft, onSubmit, editing, startHint)
                     } else {
                         if (!startHint) {
-                            if (visible > 0f) GlyphButton(SafariIcons.Page, "页面设置", slot.then(action).testTag("page_menu"),
+                            if (visible > 0f) GlyphButton(SafariIcons.Page, "页面设置", slot.then(action).then(menuButton),
                                 size = 20.dp, onClick = onPageMenu)
                             else Spacer(slot)
                         }

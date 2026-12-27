@@ -20,6 +20,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 internal object SafariMotion {
     val settle = CubicBezierEasing(.2f, .8f, .23f, 1f)
@@ -51,8 +54,12 @@ internal object SafariMotion {
 
     // A single handoff point keeps the two bottom bars from appearing on top of each other.
     private const val handoff = .23f
-    fun hideControls(t: Float) = (t / handoff).coerceIn(0f, 1f)
-    fun showOverview(t: Float) = ((t - handoff) / (1f - handoff)).coerceIn(0f, 1f)
+    fun smooth(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+    fun hideControls(t: Float) = smooth(t / handoff)
+    fun showOverview(t: Float) = smooth((t - handoff) / (1f - handoff))
 }
 
 /** Fade the face and its shadow together. Reserve room inside the compositing layer only,
@@ -145,6 +152,8 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         override fun handleOnBackPressed() = finish()
     }
     val progress = mutableFloatStateOf(if (initiallyOpen) 1f else 0f)
+    var pan by mutableStateOf(Offset.Zero)
+        private set
     var dragging by mutableStateOf(false)
         private set
     var spreadId by mutableStateOf<String?>(null)
@@ -163,8 +172,10 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         spreadId = card
     }
 
-    fun drag(fraction: Float) {
-        if (dragging) progress.floatValue = fraction.coerceIn(0f, 1f)
+    fun drag(fraction: Float, displacement: Offset = Offset.Zero) {
+        if (!dragging) return
+        progress.floatValue = fraction.coerceIn(0f, 1f)
+        pan = displacement
     }
 
     fun finish(velocity: Float = 0f, retry: PinchTarget? = null) {
@@ -184,18 +195,32 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         gestureBack.isEnabled = false
         val end = if (open) 1f else 0f
         val start = progress.floatValue
+        val startPan = pan
         val manual = fromGesture
         fromGesture = false
         if (start != end) {
-            val spec = if (manual) spring<Float>(dampingRatio = 1f, stiffness = 525f, visibilityThreshold = .001f)
+            val stiffness = 465f
+            val spec = if (manual) spring<Float>(dampingRatio = 1f, stiffness = stiffness, visibilityThreshold = .001f)
                 else tween<Float>(if (open) SafariMotion.overviewMs else 295, easing = SafariMotion.travel)
-            val velocity = if (manual && speed * (end - start) > 0f) speed.coerceIn(-5f, 5f) else 0f
+            // A critically damped spring crosses its target if the release is faster
+            // than omega * remaining distance. Don't hit the clamp and stop abruptly.
+            val limit = minOf(5f, sqrt(stiffness) * abs(end - start))
+            val velocity = if (manual && speed * (end - start) > 0f) speed.coerceIn(-limit, limit) else 0f
             animate(start, end, initialVelocity = velocity, animationSpec = spec) { value, _ ->
-                if (!dragging && generation == release) progress.floatValue = value.coerceIn(0f, 1f)
+                if (!dragging && generation == release) {
+                    val t = value.coerceIn(0f, 1f)
+                    progress.floatValue = t
+                    // Cancel the growing half of the lift envelope. Once released the
+                    // visible offset must only shrink, even on an early fast commit.
+                    val attenuation = if (open) start / maxOf(t, .0001f)
+                        else (1f - start) / maxOf(1f - t, .0001f)
+                    pan = startPan * attenuation.coerceIn(0f, 1f)
+                }
             }
         }
         if (!dragging && generation == release) {
             progress.floatValue = end
+            pan = Offset.Zero
             spreadId = null
             rebound = null
         }
@@ -311,10 +336,15 @@ internal fun Modifier.pageToTile(
         return@graphicsLayer
     }
     val tile = session.destination(tabId)
+    // Use one transform for the live page, wallpaper and any unselected preview.
+    // The fingers can move the page between the two fixed endpoints, never past them.
+    val lift = 4f * t * (1f - t)
+    val follow = session.motion.pan * lift
     if (tile == null) {
         scaleX = 1f - .055f * t
         scaleY = scaleX
-        translationY = 36.dp.toPx() * t
+        translationX = follow.x
+        translationY = 36.dp.toPx() * t + follow.y
         alpha = (1f - t) * (1f - t)
         clip = true
         shape = PageClip(Rect(0f, 0f, size.width, size.height), 26.dp.toPx() * t)
@@ -325,8 +355,8 @@ internal fun Modifier.pageToTile(
         transformOrigin = TransformOrigin(0f, 0f)
         scaleX = scale
         scaleY = scale
-        translationX = (tile.left - body.left) * t
-        translationY = (tile.top - body.top) * t
+        translationX = (tile.left - body.left) * t + follow.x
+        translationY = (tile.top - body.top) * t + follow.y
         // Keep the document anchored to its full preview. Reveal only the visible slice of a
         // scrolled card so that the page never pops over the grid's header or bottom controls.
         val top = ((visible.top - tile.top) * t / scale).coerceAtMost(size.height)
@@ -338,12 +368,12 @@ internal fun Modifier.pageToTile(
             Rect(body.left * trim, body.top * trim + top, size.width + (body.right - size.width) * trim,
                 body.top + bottom + (size.height - body.bottom) * (1f - trim))
         } else Rect(0f, top, size.width, bottom.coerceIn(top, size.height))
-        val radius = 13.dp.toPx() * (1f - (1f - t) * (1f - t) * (1f - t))
+        val radius = 13.dp.toPx() * (1f - (1f - t) * (1f - t) * (1f - t)) + 9.dp.toPx() * lift
         clip = true
         shape = PageClip(bounds, radius / scale)
         if (!wallpaper) shadowElevation = 7.dp.toPx() * trim * (1f - t)
         // A translucent live document over the stationary preview produces duplicate text.
         // Only placeholders (whose cards are icons) dissolve. Web pages stay opaque to contact.
-        if (placeholder) alpha = ((1f - t) / .14f).coerceIn(0f, 1f)
+        if (placeholder) alpha = SafariMotion.smooth((1f - t) / .16f)
     }
 }

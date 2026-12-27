@@ -318,8 +318,8 @@ private fun TabCard(
             // title in together only as the page clears them. Icons dissolve a little sooner.
             val flying = session.motion.spreadId?.let { it == tab.tabId } ?: tab.isSelected
             val reveal = if (flying && progress.value < 1f && session.destination(tab.tabId) != null) {
-                val tail = if (url.isBlank() || !tab.hasView) .18f else .045f
-                (1f - (1f - progress.value) / tail).coerceIn(0f, 1f)
+                val tail = if (url.isBlank() || !tab.hasView) .21f else .12f
+                SafariMotion.smooth(1f - (1f - progress.value) / tail)
             } else 1f
             alpha = reveal * (1f - amount * .78f) * (1f - swipe.removed)
         }.pressFeedback(press, .972f).shadow(3.dp, shape).clip(shape)

@@ -8,6 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.m0browser.BrowserPanel
 import dev.m0browser.BrowserUiState
 import dev.m0browser.BrowserViewModel
 import dev.m0browser.browser.NavigationSecurityPolicy
@@ -54,7 +58,7 @@ internal fun PageActions(state: BrowserUiState, model: BrowserViewModel, afterDi
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val colors = MaterialTheme.colorScheme
     CompositionLocalProvider(LocalContentColor provides colors.primary) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             GlyphButton(SafariIcons.Forward, "前进", Modifier.testTag("forward"), state.canGoForward) {
                 afterDismiss { model.forward() }
@@ -74,7 +78,7 @@ internal fun PageActions(state: BrowserUiState, model: BrowserViewModel, afterDi
                 }
             }
             GlyphButton(SafariIcons.Book, "书签与历史记录", Modifier.testTag("menu_library")) {
-                model.openLibrary("bookmarks")
+                afterDismiss { model.openLibrary("bookmarks") }
             }
             GlyphButton(SafariIcons.Reload, "重新加载", Modifier.testTag("menu_reload"),
                 enabled = state.selectedTab?.confirmedUrl?.isNotBlank() == true && state.selectedTab?.loading == false) {
@@ -122,25 +126,35 @@ internal fun SheetAction(
         destructive -> colors.error
         else -> colors.onSurface
     }
-    Row(modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).heightIn(min = 54.dp)
-        .padding(horizontal = 18.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(15.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(22.dp), tint)
-        Text(label, fontSize = 17.sp, color = tint)
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val fill by animateColorAsState(if (pressed) colors.onSurface.copy(.10f) else Color.Transparent,
+        tween(if (pressed) 60 else 140), label = "menu row")
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+        .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+        .background(fill).heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(21.dp).pressFeedback(source), tint)
+        Text(label, fontSize = 16.sp, color = tint)
     }
 }
 
 @Composable
 internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismiss: (() -> Unit) -> Unit,
-    footerRaised: Boolean, toggleFooter: () -> Unit, onEditStart: () -> Unit) {
+    footerRaised: Boolean, toggleFooter: () -> Unit, canAct: () -> Boolean) {
     val tab = state.selectedTab
     val url = tab?.confirmedUrl.orEmpty()
     val privateMode = tab?.mode == 1u
     val view = model.selectedView()?.webView
     val colors = MaterialTheme.colorScheme
     val bookmark = state.bookmarks.firstOrNull { it.url == url }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+    @Composable fun MenuDivider() {
+        HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            thickness = .6.dp, color = colors.onSurface.copy(.15f))
+    }
+    Column(Modifier.fillMaxWidth().padding(9.dp)) {
         PageActions(state, model, afterDismiss)
+        MenuDivider()
         if (url.isNotBlank()) {
             Text(siteName(url), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 18.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -154,20 +168,23 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
                 fontSize = 14.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             if (view != null) {
                 var zoom by remember(view) { mutableIntStateOf(view.settings.textZoom) }
+                fun setZoom(value: Int) {
+                    if (!canAct() || model.selectedView()?.webView !== view) return
+                    zoom = value.coerceIn(50, 200)
+                    view.settings.textZoom = zoom
+                }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     GlyphButton(SafariIcons.Minus, "缩小文字", enabled = zoom > 50) {
-                        zoom = (zoom - 10).coerceAtLeast(50)
-                        view.settings.textZoom = zoom
+                        setZoom(zoom - 10)
                     }
-                    TextButton(onClick = { zoom = 100; view.settings.textZoom = 100 }) { Text("文字大小  $zoom%") }
+                    TextButton(onClick = { setZoom(100) }) { Text("文字大小  $zoom%") }
                     GlyphButton(SafariIcons.Plus, "放大文字", enabled = zoom < 200) {
-                        zoom = (zoom + 10).coerceAtMost(200)
-                        view.settings.textZoom = zoom
+                        setZoom(zoom + 10)
                     }
                 }
             }
-            HorizontalDivider()
+            MenuDivider()
             if (view != null && state.activePage != null) {
                 SheetAction(if (footerRaised) "恢复网页位置" else "显示网页底部", SafariIcons.Page,
                     Modifier.testTag("toggle_page_bottom")) { afterDismiss(toggleFooter) }
@@ -176,28 +193,39 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
                 var stay by remember(url) { androidx.compose.runtime.mutableStateOf(model.keepLinksOnWeb(url)) }
                 SheetAction(if (stay) "已禁止此网站打开 App" else "打开 App 前询问",
                     if (stay) SafariIcons.Lock else SafariIcons.OpenApp, Modifier.testTag("site_app_links")) {
-                    stay = !stay
-                    model.setKeepLinksOnWeb(url, stay)
+                    if (canAct()) {
+                        stay = !stay
+                        model.setKeepLinksOnWeb(url, stay)
+                    }
                 }
             }
             if (!privateMode && state.pageError == null) {
                 val saved = state.readingList.any { it.url == url }
                 SheetAction(if (saved) "从阅读列表移除" else "加入阅读列表", SafariIcons.Reading,
                     Modifier.testTag("save_reading"), enabled = state.activePage != null) {
-                    if (saved) model.removeFromReading(url) else model.saveForReading(url)
-                    afterDismiss { }
+                    afterDismiss {
+                        if (model.uiState.value.activePage?.confirmedUrl == url) {
+                            if (saved) model.removeFromReading(url) else model.saveForReading(url)
+                        }
+                    }
                 }
                 SheetAction(if (bookmark == null) "添加到收藏夹" else "已在收藏夹中",
                     if (bookmark == null) SafariIcons.Bookmark else SafariIcons.Check,
                     Modifier.testTag("save_bookmark"), enabled = state.activePage != null && bookmark == null) {
-                    model.saveBookmark()
-                    afterDismiss { }
+                    afterDismiss {
+                        if (model.uiState.value.activePage?.confirmedUrl == url) model.saveBookmark()
+                    }
                 }
             }
         } else if (!privateMode) {
-            SheetAction("编辑起始页", SafariIcons.Sliders, Modifier.testTag("menu_edit_start"), onClick = onEditStart)
+            SheetAction("编辑起始页", SafariIcons.Sliders, Modifier.testTag("menu_edit_start")) {
+                afterDismiss { model.showPanel(BrowserPanel.Start) }
+            }
         }
-        SheetAction("下载项目", SafariIcons.Download, Modifier.testTag("menu_downloads"), onClick = model::openDownloads)
+        SheetAction("下载项目", SafariIcons.Download, Modifier.testTag("menu_downloads")) {
+            afterDismiss { model.openDownloads() }
+        }
+        MenuDivider()
         SheetAction("新建标签页", SafariIcons.Plus, Modifier.testTag("new_normal_button")) {
             afterDismiss { model.openNewTab(false) }
         }

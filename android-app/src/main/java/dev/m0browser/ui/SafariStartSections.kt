@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -122,9 +121,9 @@ internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modi
         Row(Modifier.fillMaxWidth()) {
             StartSection.entries.forEach { item ->
                 val source = remember { MutableInteractionSource() }
-                val pressed = source.collectIsPressedAsState()
                 val active = item == section
-                val weight = animateFloatAsState(if (active) 1f else 0f, tween(145), label = "section icon")
+                val preview = scrub.position?.roundToInt() ?: scrub.pressedIndex ?: section.ordinal
+                val weight = animateFloatAsState(if (item.ordinal == preview) 1f else 0f, tween(115), label = "section icon")
                 Box(Modifier.weight(1f).height(48.dp).testTag(item.tag)
                     .selectable(active, source, indication = null, role = Role.Tab, onClick = { onSelect(item) }),
                     contentAlignment = Alignment.Center) {
@@ -132,8 +131,8 @@ internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modi
                         .pressFeedback(source, .88f).graphicsLayer {
                             val coverage = scrub.position?.let { (1f - abs(it - item.ordinal)).coerceAtLeast(0f) }
                                 ?: weight.value
-                            alpha = if (pressed.value && !active) .51f else .71f + .29f * coverage
-                            scaleX = .96f + .06f * coverage
+                            alpha = .66f + .34f * coverage
+                            scaleX = .96f + (if (scrub.held) .13f else .06f) * coverage
                             scaleY = scaleX
                         }, colors.onSurface)
                 }

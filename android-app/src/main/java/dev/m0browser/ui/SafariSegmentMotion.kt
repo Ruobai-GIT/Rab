@@ -41,8 +41,9 @@ import kotlin.math.roundToInt
 /** Only the start page permits scrubbing. Browsing mode changes always need an explicit tap. */
 @Stable
 internal class SectionScrub {
-    var held by mutableStateOf(false)
+    var pressedIndex by mutableStateOf<Int?>(null)
         private set
+    val held get() = pressedIndex != null
     var position by mutableStateOf<Float?>(null)
 
     var cancelledByBack by mutableStateOf(false)
@@ -54,14 +55,14 @@ internal class SectionScrub {
         }
     }
 
-    fun hold() {
-        held = true
+    fun hold(index: Int) {
+        pressedIndex = index
         back.isEnabled = true
     }
 
     fun release() {
         back.isEnabled = false
-        held = false
+        pressedIndex = null
         position = null
     }
 
@@ -105,9 +106,13 @@ internal fun Modifier.scrubSections(scrub: SectionScrub, section: StartSection, 
             val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
             if (down.isConsumed || down.type != PointerType.Touch || size.width == 0) return@awaitEachGesture
             val width = size.width.toFloat() / slots.size
-            val index = if (direction == 1) section.ordinal else slots.lastIndex - section.ordinal
-            if ((down.position.x / width).toInt() != index) return@awaitEachGesture
-            scrub.hold()
+            // Every segment is a handle. Preview the pressed slot immediately but leave
+            // its selectable in charge of taps until the finger crosses horizontal slop.
+            fun position(x: Float): Float {
+                val physical = (x / width - .5f).coerceIn(0f, slots.lastIndex.toFloat())
+                return if (direction == 1) physical else slots.lastIndex - physical
+            }
+            scrub.hold(position(down.position.x).roundToInt())
             try {
                 while (true) {
                     val event = awaitPointerEvent(pass)
@@ -129,7 +134,7 @@ internal fun Modifier.scrubSections(scrub: SectionScrub, section: StartSection, 
                         if (!finger.pressed) break // The child owns a regular click or accessibility action.
                         continue
                     }
-                    val offset = (section.ordinal + direction * delta.x / width).coerceIn(0f, slots.lastIndex.toFloat())
+                    val offset = position(finger.position.x)
                     scrub.position = offset
                     finger.consume()
                     if (!finger.pressed) {
@@ -153,7 +158,7 @@ internal fun BoxScope.SegmentHighlight(
 ) {
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
     val drag = scrub?.position
-    val target = drag ?: selected.toFloat()
+    val target = drag ?: (scrub?.pressedIndex ?: selected).toFloat()
     val center = animateFloatAsState(target, if (drag != null) snap() else
         spring(dampingRatio = .88f, stiffness = 640f, visibilityThreshold = .001f), label = "segment center")
     val tail = animateFloatAsState(target, spring(dampingRatio = 1f, stiffness = 340f, visibilityThreshold = .001f),
