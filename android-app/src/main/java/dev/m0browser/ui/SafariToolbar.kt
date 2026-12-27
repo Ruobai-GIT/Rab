@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -156,8 +158,10 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
         PageActions(state, model, afterDismiss)
         MenuDivider()
         if (url.isNotBlank()) {
-            Text(siteName(url), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 18.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Keep the port and domain suffix visible even at larger accessibility scales.
+            Text(siteHost(url), fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = 0.sp,
+                fontWeight = FontWeight.SemiBold, style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp).testTag("menu_site_name"))
             Text(state.pageError ?: when {
                 state.paused -> "页面已暂停"
                 tab?.loading == true -> "正在加载…"
@@ -165,7 +169,7 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
                 state.showSecureConnection -> "HTTPS 加密连接"
                 else -> ""
             }, color = if (NavigationSecurityPolicy.isHttp(url) || state.pageError != null) colors.error else colors.onSurfaceVariant,
-                fontSize = 14.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
+                fontSize = 14.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp))
             if (view != null) {
                 var zoom by remember(view) { mutableIntStateOf(view.settings.textZoom) }
                 fun setZoom(value: Int) {

@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -44,6 +45,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewFeature
@@ -900,8 +902,24 @@ class SafariUiTest {
             click("page_menu")
             val menu = rule.onNodeWithTag("page_popover").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertTrue("wide menu=$menu trigger=$trigger", menu.bottom < trigger.top && trigger.center.x in menu.left..menu.right)
-            rule.onNodeWithTag("new_private_button").performScrollTo().assertIsDisplayed()
+            val actions = rule.onNodeWithTag("page_menu_scroll", useUnmergedTree = true)
+            fun atEdge(end: Boolean) {
+                val range = actions.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                rule.runOnIdle { assertEquals(if (end) range.maxValue() else 0f, range.value(), 1f) }
+            }
+            atEdge(false)
+            rule.onNodeWithTag("menu_library").assertIsDisplayed()
+            assertMenuSiteName()
+            frame("59-wide-top")
+            actions.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 4f * menu.height) }
+            atEdge(true)
+            rule.onNodeWithTag("new_private_button").assertIsDisplayed()
             frame("59-wide-menu")
+            actions.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -4f * menu.height) }
+            atEdge(false)
+            rule.onNodeWithTag("menu_library").assertIsDisplayed()
+            assertMenuSiteName()
+            assertEquals(menu, rule.onNodeWithTag("page_popover").fetchSemanticsNode().boundsInRoot)
             rule.onNodeWithTag("page_popover").performSemanticsAction(SemanticsActions.Dismiss)
             rule.waitForIdle()
             assertEquals(trigger, rule.onNodeWithTag("page_menu").fetchSemanticsNode().boundsInRoot)
@@ -1092,6 +1110,22 @@ class SafariUiTest {
         awaitPage(url)
     }
 
+    private fun assertMenuSiteName() {
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithTag("menu_site_name", useUnmergedTree = true).assertIsDisplayed()
+            .assertTextEquals("appassets.androidplatform.net")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
+        val text = layouts.single()
+        assertFalse(text.hasVisualOverflow)
+        assertFalse(text.isLineEllipsized(text.lineCount - 1))
+        // Constrained windows and large fonts may need more than one line.
+        val metrics = rule.activity.resources.displayMetrics
+        val menu = rule.onNodeWithTag("page_popover").fetchSemanticsNode().boundsInRoot
+        if (menu.width / metrics.density >= 300f && rule.activity.resources.configuration.fontScale <= 1f) {
+            assertEquals("full domain should fit on one line at default scale", 1, text.lineCount)
+        }
+    }
+
     @Test
     fun pageMenuOpensFromItsButtonAndReturnsWithoutTouchingThePage() {
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -1190,6 +1224,7 @@ class SafariUiTest {
         click("page_menu")
         val webMenu = bounds("page_popover")
         assertTrue(webMenu.bottom < trigger.top && trigger.center.x in webMenu.left..webMenu.right)
+        assertMenuSiteName()
         assertEquals(before, geometry())
         sample("web", webMenu)
         frame("58-web-menu")

@@ -54,9 +54,11 @@ internal val CompactTouchHeight = 48.dp
 internal val CompactPadding = 3.dp
 private const val ActionHandoff = .40f
 
-internal fun siteName(url: String): String {
+internal fun siteName(url: String): String = siteHost(url).removePrefix("www.")
+
+internal fun siteHost(url: String): String {
     val uri = Uri.parse(url)
-    val host = uri.host?.removePrefix("www.") ?: return ""
+    val host = uri.host ?: return ""
     return if (uri.port == -1) host else "$host:${uri.port}"
 }
 

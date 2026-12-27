@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -23,16 +24,19 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.CompositingStrategy as BackdropStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
@@ -67,9 +71,25 @@ internal fun rememberMenuBackdrop(enabled: Boolean): GraphicsLayer? =
 
 internal fun Modifier.menuBackdrop(layer: GraphicsLayer?): Modifier = if (layer == null) this else drawWithContent {
     // Recording once prevents Chromium from redrawing just the blurred crop of the page.
-    layer.compositingStrategy = CompositingStrategy.Offscreen
+    layer.compositingStrategy = BackdropStrategy.Offscreen
     layer.record { this@drawWithContent.drawContent() }
     drawLayer(layer)
+}
+
+/** Mask the scrolling content only. The glass stays continuous behind the curved rim.
+ * At each end the mask fades away with the last few pixels of available scroll. */
+private fun Modifier.menuScrollEdges(scroll: ScrollState): Modifier = drawWithCache {
+    val extent = minOf(19.dp.toPx(), size.height / 5f).coerceAtLeast(1f)
+    val ramp = listOf(Color.Black, Color.Black.copy(.92f), Color.Transparent)
+    val top = Brush.verticalGradient(ramp, endY = extent)
+    val bottom = Brush.verticalGradient(ramp.asReversed(), startY = size.height - extent)
+    onDrawWithContent {
+        drawContent()
+        if (scroll.canScrollBackward) drawRect(top, alpha = SafariMotion.smooth(scroll.value / extent),
+            blendMode = BlendMode.DstOut)
+        if (scroll.canScrollForward) drawRect(bottom,
+            alpha = SafariMotion.smooth((scroll.maxValue - scroll.value) / extent), blendMode = BlendMode.DstOut)
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -111,7 +131,8 @@ internal fun PagePopover(
             progress.animateTo(0f, tween(185, easing = CubicBezierEasing(.36f, .02f, .32f, 1f)))
             complete()
         } else {
-            progress.animateTo(1f, spring(dampingRatio = .79f, stiffness = 480f, visibilityThreshold = .002f))
+            progress.animateTo(1f, spring(dampingRatio = .79f, stiffness = 480f, visibilityThreshold = .002f),
+                initialVelocity = if (progress.value == 0f) 6f else 0f)
         }
     }
     val focus = remember { FocusRequester() }
@@ -160,7 +181,7 @@ internal fun PagePopover(
                 translationY = (anchor.center.y - originY - size.height / 2f) * (1f - p)
                 scaleX = p + (1f - p) * (anchor.width / size.width)
                 scaleY = p + (1f - p) * (anchor.height / size.height)
-                alpha = SafariMotion.smooth(p / .34f)
+                alpha = SafariMotion.smooth(p / .25f)
                 this.shape = shape
                 clip = true
                 shadowElevation = 20.dp.toPx() * p.coerceIn(0f, 1f)
@@ -183,9 +204,11 @@ internal fun PagePopover(
                         Color.White.copy(highlight * .36f))))
                     .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(if (dark) .36f else .98f),
                         Color.White.copy(.10f), Color.White.copy(if (dark) .17f else .73f))), shape))
+                val scroll = rememberScrollState()
                 Box(Modifier.fillMaxWidth().blockWhen(disabled).graphicsLayer {
-                    alpha = SafariMotion.smooth((progress.value - .27f) / .54f)
-                }.verticalScroll(rememberScrollState())) {
+                    alpha = SafariMotion.smooth((progress.value - .14f) / .58f)
+                    if (scroll.maxValue > 0) compositingStrategy = CompositingStrategy.Offscreen
+                }.menuScrollEdges(scroll).testTag("page_menu_scroll").verticalScroll(scroll)) {
                     PageMenu(state, model, { close(it) }, footerRaised, toggleFooter) { !closing && current() }
                 }
             }

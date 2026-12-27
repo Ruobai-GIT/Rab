@@ -109,7 +109,7 @@ internal fun LibraryContent(
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(section.title, Modifier.weight(1f), color = colors.onBackground,
                     fontWeight = FontWeight.Bold, fontSize = 27.sp)
-                if (!privateMode && section == StartSection.Bookmarks && onAdd != null) {
+                if (!privateMode && section == StartSection.Bookmarks) {
                     GlyphButton(SafariIcons.Plus, "添加书签", Modifier.testTag("add_bookmark"), size = 21.dp, onClick = onAdd)
                 } else if (!privateMode && section == StartSection.History) {
                     TextButton(onClick = { clearing = true }, modifier = Modifier.testTag("clear_data")) {
