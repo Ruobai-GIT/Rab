@@ -400,10 +400,10 @@ if [ "$SUITE" = camera ]; then
       sleep 1
       if adb_cmd logcat -d -s StreamStateObserver:D '*:S' | grep -F 'state to STREAMING' >/dev/null; then
         sleep 2
-        if adb_cmd shell dumpsys window windows | grep -F 'mCurrentFocus=' | grep -F 'dev.m0browser/' >/dev/null; then
+        if adb_cmd shell dumpsys window displays | grep -F 'mCurrentFocus=' | tee -a test-results/window-focus.txt | grep -F 'dev.m0browser/' >/dev/null; then
           adb_cmd exec-out screencap -p > test-results/virtual-qr-preview.png
+          break
         fi
-        break
       fi
     done
   ) &
