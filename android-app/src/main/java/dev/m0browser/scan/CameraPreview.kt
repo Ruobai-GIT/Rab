@@ -11,8 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -36,6 +38,7 @@ internal fun CameraPreview(modifier: Modifier, onResult: (String) -> Unit, onUna
         }
     }
     AndroidView(factory = { preview }, modifier = modifier)
+    var bound by remember(preview, owner) { mutableStateOf(false) }
     DisposableEffect(preview, owner) {
         val main = ContextCompat.getMainExecutor(context)
         var disposed = false
@@ -58,6 +61,7 @@ internal fun CameraPreview(modifier: Modifier, onResult: (String) -> Unit, onUna
                     })
                     preview.controller = controller
                     controller.bindToLifecycle(owner)
+                    bound = true
                 }.onFailure { unavailable() }
             }, main)
         }
@@ -68,10 +72,16 @@ internal fun CameraPreview(modifier: Modifier, onResult: (String) -> Unit, onUna
             controller?.unbind()
         }
     }
-    LaunchedEffect(preview) {
-        // A busy camera can remain in PENDING_OPEN without an initialization error.
-        delay(8_000)
-        if (preview.previewStreamState.value != PreviewView.StreamState.STREAMING) unavailable()
+    LaunchedEffect(preview, owner, bound) {
+        // Provider discovery may retry for several seconds on a single-lens device.
+        // Only start the PENDING_OPEN watchdog once the preview is actually bound.
+        if (bound) {
+            delay(8_000)
+            if (preview.previewStreamState.value != PreviewView.StreamState.STREAMING) unavailable()
+        } else {
+            delay(15_000)
+            if (!bound) unavailable()
+        }
     }
 }
 

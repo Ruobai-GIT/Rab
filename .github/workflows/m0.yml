@@ -209,7 +209,7 @@ jobs:
           emulator-options: >-
             -no-window -no-audio -no-snapshot -no-boot-anim
             -gpu ${{ matrix.suite == 'api29' && 'swiftshader' || 'lavapipe' }} -accel on
-            ${{ matrix.suite == 'full' && format('-camera-back imagefile:{0}/fixtures/qr-camera.png', github.workspace) || '' }}
+            ${{ matrix.suite == 'full' && format('-camera-front emulated -camera-back imagefile:{0}/fixtures/qr-camera.png', github.workspace) || '' }}
           disable-animations: false
           script: bash ${{ github.workspace }}/scripts/run_emulator_suite.sh
         env:

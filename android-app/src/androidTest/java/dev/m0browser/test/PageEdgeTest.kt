@@ -102,6 +102,16 @@ class PageEdgeTest {
             val edge = contrast(y)
             assertTrue("$theme fixture must cut through glyphs (contrast=$source)", source > 60)
             assertTrue("$theme streaks at the navigation edge (contrast=$edge)", edge < 12)
+            // A soft streak can pass the adjacent-pixel check while remaining
+            // visible across the full height of the exposed navigation inset.
+            val background = bitmap.getPixel(bitmap.width * 4 / 5, bottom - 12)
+            val tint = xRange.maxOf { x ->
+                val pixel = bitmap.getPixel(x, y)
+                maxOf(abs(Color.red(pixel) - Color.red(background)),
+                    abs(Color.green(pixel) - Color.green(background)),
+                    abs(Color.blue(pixel) - Color.blue(background)))
+            }
+            assertTrue("$theme glyph tint under controls (maximum channel deviation=$tint)", tint <= 2)
             // The panel starts at 14vw. Sample both sides close enough to catch a
             // blurred boundary, and the outer ends where a scroll thumb may appear.
             for (percent in listOf(2, 12, 16, 98)) {

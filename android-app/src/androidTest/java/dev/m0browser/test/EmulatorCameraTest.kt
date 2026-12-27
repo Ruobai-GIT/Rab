@@ -76,13 +76,21 @@ class EmulatorCameraTest {
             permission("deny", granted = false)
             rule.onNodeWithTag("qr_album").assertIsDisplayed()
             permission("allow_foreground_only", granted = true)
-            rule.waitUntil(20_000L) { rule.onAllNodesWithTag("qr_result").fetchSemanticsNodes().size == 1 }
+            // Leave room for separate provider discovery and stream startup, but
+            // fail immediately if the app presents its camera retry action.
+            rule.waitUntil(30_000L) {
+                rule.onAllNodesWithTag("qr_result").fetchSemanticsNodes().isNotEmpty() ||
+                    rule.onAllNodesWithTag("qr_enable_camera").fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithTag("qr_enable_camera").assertDoesNotExist()
             assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(Manifest.permission.CAMERA))
             val expected = TestPages.BASE + "p482.html"
             rule.onNodeWithTag("qr_result").assertTextEquals(expected)
             val reports = File(context.getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
             val image = rule.onNodeWithTag("qr_scanner").captureToImage().asAndroidBitmap()
-            File(reports, "qr-camera-result.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            try {
+                File(reports, "qr-camera-result.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally { image.recycle() }
             assertTrue(main { host.currentSnapshot().tabs.single { it.tabId == tab }.confirmedUrl.isEmpty() })
             rule.onNodeWithTag("qr_open").performClick()
             M0TestSupport.waitForJsTrue(host, tab, "location.href === '$expected'", "camera URL after confirmation")
