@@ -512,20 +512,32 @@ class StorageAndNetworkBoundaryTest {
             // IllegalArgumentException on main thread if you construct one — so server redirects over HTTPS
             // cannot be synthesized via shouldInterceptRequest; a real navigation exercises the same
             // onPageStarted/commit security-state recompute path.)
-            M0TestSupport.loadUrlBlocking(host, tabId, "https://appassets.androidplatform.net/test/p5.html")
-            M0TestSupport.runOnMainSync { host.selectTab(tabId) }
+            // Cancelling the invalid 302 target can leave p5 from 2a visible. A distinct source
+            // prevents that old document from satisfying the load check before the new commit.
+            val downgradeSource = TestPages.BASE + "p6.html"
+            val downgradeTarget = "http://127.0.0.1:$httpPort/plain?from=https"
+            M0TestSupport.loadUrlBlocking(host, tabId, downgradeSource)
+            M0TestSupport.waitUntil("HTTPS source committed before downgrade", 15_000) {
+                M0TestSupport.runOnMainSyncReturn {
+                    val inst = host.getViewInstance(tabId)
+                    inst?.lastTopUrl == downgradeSource && inst.webView.url == downgradeSource &&
+                        host.currentSnapshot().tabs.any { it.tabId == tabId && it.confirmedUrl == downgradeSource && !it.loading }
+                }
+            }
+            M0TestSupport.waitForJsTrue(host, tabId,
+                "document.readyState === 'complete' && document.body.textContent === 'Page 6 content'",
+                "HTTPS source document ready")
+            M0TestSupport.awaitDraw(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)!!.webView })
             M0TestSupport.evalJsBlocking(
                 host, tabId,
-                "window.location.href = 'http://127.0.0.1:$httpPort/plain?from=https'; 'navigating'",
+                "window.location.href = '$downgradeTarget'; 'navigating'",
             )
             M0TestSupport.waitUntil("HTTPS->HTTP navigation lands on http URL", 20_000) {
-                M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView?.url }
-                    .orEmpty().startsWith("http://127.0.0.1:$httpPort/plain")
+                M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView?.url } == downgradeTarget
             }
             M0TestSupport.waitUntil("HTTPS->HTTP core confirmedUrl commits downgraded HTTP URL", 15_000) {
                 val snap = host.currentSnapshot()
-                snap.tabs.firstOrNull { it.tabId == tabId }?.confirmedUrl
-                    ?.startsWith("http://127.0.0.1:$httpPort/plain") == true
+                snap.tabs.firstOrNull { it.tabId == tabId }?.confirmedUrl == downgradeTarget
             }
             M0TestSupport.waitUntil("HTTPS->HTTP downgrade shows explicit downgrade warning", 15_000) {
                 val s = host.lastStatusMessage ?: ""

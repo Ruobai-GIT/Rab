@@ -1116,8 +1116,11 @@ class SafariUiTest {
             .assertTextEquals("appassets.androidplatform.net")
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
         val text = layouts.single()
-        assertFalse(text.hasVisualOverflow)
-        assertFalse(text.isLineEllipsized(text.lineCount - 1))
+        val paragraph = text.multiParagraph
+        val layout = "site name: box=${text.size}, paragraph=${paragraph.width}x${paragraph.height}, lines=${text.lineCount}"
+        assertFalse(layout, text.hasVisualOverflow)
+        assertFalse(layout, text.isLineEllipsized(text.lineCount - 1))
+        assertEquals(layout, text.layoutInput.text.length, text.getLineEnd(text.lineCount - 1, visibleEnd = true))
         // Constrained windows and large fonts may need more than one line.
         val metrics = rule.activity.resources.displayMetrics
         val menu = rule.onNodeWithTag("page_popover").fetchSemanticsNode().boundsInRoot

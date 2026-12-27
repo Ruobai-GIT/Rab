@@ -161,7 +161,8 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
             // Keep the port and domain suffix visible even at larger accessibility scales.
             Text(siteHost(url), fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = 0.sp,
                 fontWeight = FontWeight.SemiBold, style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp).testTag("menu_site_name"))
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                    .fillMaxWidth().testTag("menu_site_name"))
             Text(state.pageError ?: when {
                 state.paused -> "页面已暂停"
                 tab?.loading == true -> "正在加载…"
