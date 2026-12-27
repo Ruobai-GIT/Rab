@@ -11,13 +11,54 @@ on:
         description: "Optional previous signed build to install on API 35 before testing the update"
         required: false
         type: string
+      camera_only:
+        description: "Run just the API 35 scanner checks with a virtual QR camera"
+        type: boolean
+        default: false
 
 permissions:
   actions: read
   contents: read
 
 jobs:
+  camera:
+    if: inputs.camera_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - uses: actions/download-artifact@v4
+        with:
+          name: m0-apks
+          path: apks
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+      - uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          emulator-options: >-
+            -no-window -no-audio -no-snapshot -no-boot-anim -gpu lavapipe -accel on
+            -camera-front emulated -camera-back imagefile:${{ github.workspace }}/fixtures/qr-camera.png
+          script: bash ${{ github.workspace }}/scripts/run_emulator_suite.sh
+        env:
+          SUITE: camera
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m0-camera-api35
+          path: test-results
+          retention-days: 7
+
   emulator-tests:
+    if: '!inputs.camera_only'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:

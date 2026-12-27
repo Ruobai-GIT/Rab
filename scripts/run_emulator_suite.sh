@@ -392,6 +392,29 @@ run_t04_kill_test() {
   fi
 }
 
+if [ "$SUITE" = camera ]; then
+  # The diagnostic image is for the disposable, synthetic-input AVD only.
+  [[ "${GITHUB_ACTIONS:-}" == true && "$(tr -d '\r' < test-results/sdk.txt)" == 35 ]]
+  (
+    for i in $(seq 1 50); do
+      sleep 1
+      if adb_cmd logcat -d -s StreamStateObserver:D '*:S' | grep -F 'state to STREAMING' >/dev/null; then
+        sleep 2
+        if adb_cmd shell dumpsys window windows | grep -F 'mCurrentFocus=' | grep -F 'dev.m0browser/' >/dev/null; then
+          adb_cmd exec-out screencap -p > test-results/virtual-qr-preview.png
+        fi
+        break
+      fi
+    done
+  ) &
+  preview_pid=$!
+  run_class "EmulatorCameraTest" -e cameraFixture true
+  kill "$preview_pid" 2>/dev/null || true
+  wait "$preview_pid" 2>/dev/null || true
+  [[ "$FAILURES_COUNT" == 0 ]]
+  exit 0
+fi
+
 # T10: minified, non-debuggable Release + JNA/UniFFI + SQLite + 16KB ELF + ABI/page-size check.
 run_class "BridgeReleaseTest" -e expectPageSize "$EXPECT_PAGE_SIZE" -e expectAbi "$EXPECT_ABI"
 
