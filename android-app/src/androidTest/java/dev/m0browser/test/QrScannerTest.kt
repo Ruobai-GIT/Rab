@@ -5,21 +5,24 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.provider.MediaStore
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
@@ -56,7 +59,29 @@ class QrScannerTest {
         tab = M0TestSupport.runOnMainSyncReturn { host.openTab(0, true) }
         rule.onNodeWithTag("page_menu").performClick()
         rule.onNodeWithTag("scan_qr").performScrollTo().performClick()
-        rule.onNodeWithTag("qr_album").assertIsDisplayed()
+        assertSafeControls()
+    }
+
+    // assertIsDisplayed also succeeds for a partly clipped button. Compare the entire
+    // measured target to the Activity's actual bars, independently of Compose padding.
+    private fun assertSafeControls() {
+        val root = rule.onRoot().fetchSemanticsNode().boundsInWindow
+        assertEquals(root, rule.onNodeWithTag("qr_scanner").fetchSemanticsNode().boundsInWindow)
+        val safe = rule.runOnIdle {
+            val decor = rule.activity.window.decorView
+            val insets = requireNotNull(ViewCompat.getRootWindowInsets(decor)).getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            Rect(insets.left, insets.top, decor.width - insets.right, decor.height - insets.bottom)
+        }
+        for (tag in listOf("qr_close", "qr_finder", "qr_album")) {
+            val node = rule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+            val bounds = node.boundsInWindow
+            assertEquals("$tag width", node.size.width.toFloat(), bounds.width, 1f)
+            assertEquals("$tag height", node.size.height.toFloat(), bounds.height, 1f)
+            assertTrue("$tag $bounds outside $safe", bounds.left >= safe.left && bounds.top >= safe.top &&
+                bounds.right <= safe.right && bounds.bottom <= safe.bottom)
+        }
+        rule.onAllNodesWithTag("page_menu").assertCountEquals(0)
     }
 
     @After fun cleanup() {
@@ -66,8 +91,10 @@ class QrScannerTest {
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureMotion") != "true") return
         val dir = File(context.getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
-        val bitmap = rule.onNodeWithTag("qr_scanner").captureToImage().asAndroidBitmap()
-        File(dir, name).outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        val bitmap = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            File(dir, name).outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { bitmap.recycle() }
     }
 
     private fun bitmap(matrix: String): Bitmap {
@@ -144,6 +171,39 @@ class QrScannerTest {
         val snapshot = M0TestSupport.runOnMainSyncReturn { host.currentSnapshot() }
         assertEquals(tab, snapshot.selectedTabId)
         assertTrue(snapshot.tabs.single { it.tabId == tab }.let { it.confirmedUrl.isEmpty() && !it.loading })
+    }
+
+    @Test fun scannerKeepsControlsClearOfSystemBarsAndBackReturnsToSameTab() {
+        fun rotate(request: Int, orientation: Int) {
+            rule.activityRule.scenario.onActivity { it.requestedOrientation = request }
+            M0TestSupport.waitUntil("scanner rotation", 20_000L) {
+                M0TestSupport.runOnMainSyncReturn {
+                    val activity = rule.activity
+                    val decor = activity.window.decorView
+                    activity.resources.configuration.orientation == orientation && decor.height > 0 &&
+                        (decor.width > decor.height) == (orientation == Configuration.ORIENTATION_LANDSCAPE) &&
+                        activity.isRealBridgeReadyForTest() && activity.hasWindowFocus() &&
+                        host.currentSnapshot().selectedTabId == tab
+                }
+            }
+            rule.waitForIdle()
+        }
+        openScanner()
+        try {
+            rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+            assertSafeControls()
+            val finder = rule.onNodeWithTag("qr_finder").fetchSemanticsNode().boundsInWindow
+            val album = rule.onNodeWithTag("qr_album").fetchSemanticsNode().boundsInWindow
+            assertTrue("$finder should be beside $album", finder.right <= album.left || album.right <= finder.left)
+            capture("qr-landscape.png")
+        } finally {
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        }
+        assertSafeControls()
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.onAllNodesWithTag("qr_scanner").assertCountEquals(0)
+        rule.onNodeWithTag("page_menu").assertIsDisplayed()
+        assertUnchanged()
     }
 
     @Test fun selectedImageOpensOnlyAfterConfirmationAndDoesNotNeedCameraPermission() {

@@ -132,7 +132,8 @@ internal fun SafariBrowser(
     val addressTarget = remember { mutableStateOf(Rect.Zero) }
     val menuBounds = remember { mutableStateOf(Rect.Zero) }
     val pageMenuOpen = state.panel == BrowserPanel.Page
-    val pageBlocked = pageMenuOpen || state.panel == BrowserPanel.Scanner || state.panel == BrowserPanel.Identity
+    val scannerOpen = state.panel == BrowserPanel.Scanner
+    val pageBlocked = pageMenuOpen || scannerOpen || state.panel == BrowserPanel.Identity
     val menuFocus = remember { FocusRequester() }
     var buttonFocused by remember { mutableStateOf(false) }
     var returnToButton by remember(tab?.tabId) { mutableStateOf(false) }
@@ -184,7 +185,7 @@ internal fun SafariBrowser(
     val previewing = session?.privateGroup == true && state.showTabsPanel
     val wallpaper = rememberWallpaper(prefs.wallpaper, (start && !privateMode) ||
         (session != null && !session.privateGroup && state.tabs.any { it.mode == 0u && it.confirmedUrl.isEmpty() }))
-    SafariSystemBars(if (state.showTabsPanel) previewing else privateMode)
+    SafariSystemBars(if (state.showTabsPanel) previewing else privateMode || scannerOpen)
     SafariTheme(privateMode) {
         val colors = MaterialTheme.colorScheme
         val canGesture = draft == null && !chrome.isRunning && !chrome.currentState &&

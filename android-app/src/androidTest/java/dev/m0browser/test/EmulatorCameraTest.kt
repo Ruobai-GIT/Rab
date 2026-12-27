@@ -62,8 +62,8 @@ class EmulatorCameraTest {
                         }
                     }
                 }
-                // The system permission activity pauses the browser. Wait until the scanner
-                // dialog owns the active window again before accessing Compose semantics.
+                // The system permission activity pauses the browser. Wait until the browser
+                // owns the active window again before accessing Compose semantics.
                 M0TestSupport.waitUntil("browser resumed after $action", 12_000L) {
                     ui.rootInActiveWindow?.packageName?.toString() == context.packageName && main {
                         rule.activity.lifecycle.currentState == Lifecycle.State.RESUMED &&
