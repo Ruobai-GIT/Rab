@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -30,6 +31,29 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+
+internal fun ComposeTestRule.replyToVoiceSearch(code: Int, data: Intent? = null) {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val monitor = object : Instrumentation.ActivityMonitor() {
+        @Volatile var request: Intent? = null
+        override fun onStartActivity(intent: Intent?): Instrumentation.ActivityResult? {
+            if (intent?.action != RecognizerIntent.ACTION_RECOGNIZE_SPEECH) return super.onStartActivity(intent)
+            request = Intent(intent)
+            return Instrumentation.ActivityResult(code, data)
+        }
+    }
+    val context = M0TestSupport.context()
+    val before = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+    instrumentation.addMonitor(monitor)
+    try {
+        onNodeWithTag("voice_search").performTouchInput { click() }
+        waitUntil(10_000) { monitor.request != null }
+        waitForIdle()
+        assertEquals(RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            monitor.request?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL))
+        assertEquals(before, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
+    } finally { instrumentation.removeMonitor(monitor) }
+}
 
 /** No speech, audio permission, network service or change to the user's default recognizer is needed. */
 @RunWith(AndroidJUnit4::class)
@@ -50,29 +74,6 @@ class VoiceSearchTest {
         if (::tab.isInitialized) M0TestSupport.runOnMainSync { host.closeTab(tab) }
     }
 
-    private fun systemReply(code: Int, data: Intent? = null) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val monitor = object : Instrumentation.ActivityMonitor() {
-            @Volatile var request: Intent? = null
-            override fun onStartActivity(intent: Intent?): Instrumentation.ActivityResult? {
-                if (intent?.action != RecognizerIntent.ACTION_RECOGNIZE_SPEECH) return super.onStartActivity(intent)
-                request = Intent(intent)
-                return Instrumentation.ActivityResult(code, data)
-            }
-        }
-        val context = M0TestSupport.context()
-        val before = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-        instrumentation.addMonitor(monitor)
-        try {
-            rule.onNodeWithTag("voice_search").performTouchInput { click() }
-            rule.waitUntil(10_000) { monitor.request != null }
-            rule.waitForIdle()
-            assertEquals(RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                monitor.request?.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL))
-            assertEquals(before, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
-        } finally { instrumentation.removeMonitor(monitor) }
-    }
-
     private fun assertSamePage() {
         val snapshot = M0TestSupport.runOnMainSyncReturn { host.currentSnapshot() }
         assertEquals(tab, snapshot.selectedTabId)
@@ -80,7 +81,7 @@ class VoiceSearchTest {
     }
 
     @Test fun systemResultIsEditableAndNeverAutoSubmitted() {
-        systemReply(Activity.RESULT_OK, Intent().putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS,
+        rule.replyToVoiceSearch(Activity.RESULT_OK, Intent().putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS,
             arrayListOf("  ", "  杭州天气 ", "另一个结果")))
         rule.awaitAddressControl("address_go")
         rule.onNodeWithTag("address_bar").assertIsFocused().assertTextEquals("杭州天气").performTextInput("预报")
@@ -89,18 +90,18 @@ class VoiceSearchTest {
         rule.onNodeWithTag("cancel_edit").performClick()
         rule.awaitAddressControl("voice_search")
         // Some OEM recognizers return a plain string with the recognition service's key.
-        systemReply(Activity.RESULT_OK, Intent().putExtra(SpeechRecognizer.RESULTS_RECOGNITION, "另一条搜索词"))
+        rule.replyToVoiceSearch(Activity.RESULT_OK, Intent().putExtra(SpeechRecognizer.RESULTS_RECOGNITION, "另一条搜索词"))
         rule.awaitAddressControl("address_go")
         rule.onNodeWithTag("address_bar").assertTextEquals("另一条搜索词")
         assertSamePage()
     }
 
     @Test fun cancelIsSilentAndMissingResultsAllowKeyboardEntry() {
-        systemReply(Activity.RESULT_CANCELED, Intent().putExtra(RecognizerIntent.EXTRA_RESULTS, "已取消"))
+        rule.replyToVoiceSearch(Activity.RESULT_CANCELED, Intent().putExtra(RecognizerIntent.EXTRA_RESULTS, "已取消"))
         rule.onNodeWithTag("voice_dialog").assertDoesNotExist()
         rule.onNodeWithTag("cancel_edit").assertDoesNotExist()
         rule.awaitAddressControl("voice_search")
-        systemReply(Activity.RESULT_OK, Intent().putExtra(RecognizerIntent.EXTRA_RESULTS, 123))
+        rule.replyToVoiceSearch(Activity.RESULT_OK, Intent().putExtra(RecognizerIntent.EXTRA_RESULTS, 123))
         rule.onNodeWithTag("voice_dialog").assertIsDisplayed()
         rule.onNodeWithTag("voice_keyboard").performClick()
         rule.awaitAddressControl("address_go")

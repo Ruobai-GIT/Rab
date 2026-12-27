@@ -1,14 +1,18 @@
 package dev.m0browser.test
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import android.view.WindowManager
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -427,6 +431,39 @@ class DownloadTest {
         } finally {
             main { manager.setThreads(previous) }
         }
+    }
+
+    @Test
+    fun savedDownloadKeepsVoiceAndBackReachableOnANewTab() {
+        val item = complete(start("simple", 1), 1)
+        val tab = main { host.openTab(0, true) }.also(tabs::add)
+        rule.awaitAddressControl("voice_search")
+        rule.awaitAddressControl("download_shortcut")
+        val mic = rule.onNodeWithTag("voice_search").assertIsEnabled().fetchSemanticsNode().boundsInRoot
+        val download = rule.onNodeWithTag("download_shortcut").fetchSemanticsNode().boundsInRoot
+        assertTrue("download and voice must have separate touch targets", download.right < mic.left)
+        capture("floating_bar", "08-voice-and-downloads")
+        rule.replyToVoiceSearch(Activity.RESULT_OK, Intent().putStringArrayListExtra(
+            RecognizerIntent.EXTRA_RESULTS, arrayListOf("周末天气")))
+        rule.awaitAddressControl("address_go")
+        rule.onNodeWithTag("address_bar").assertIsFocused().assertTextEquals("周末天气")
+        assertEquals(tab, main { host.currentSnapshot().selectedTabId })
+        click("cancel_edit")
+        rule.awaitAddressControl("download_shortcut")
+        click("history")
+        rule.awaitAddressControl("back")
+        rule.onNodeWithTag("voice_search").assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithTag("download_shortcut").assertDoesNotExist()
+        click("page_menu")
+        click("menu_downloads")
+        rule.onNodeWithTag("download_row").assertIsDisplayed()
+        click("download_done")
+        click("back")
+        rule.onNodeWithTag("start_home").assertIsSelected()
+        click("download_shortcut")
+        rule.onNodeWithTag("download_row").assertIsDisplayed()
+        assertTrue(manager.items.value.any { it.id == item.id && it.state == Completed })
+        click("download_done")
     }
 
     @Test

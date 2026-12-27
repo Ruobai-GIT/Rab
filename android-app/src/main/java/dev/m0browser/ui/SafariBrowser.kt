@@ -315,7 +315,9 @@ internal fun SafariBrowser(
                                     // PagePopover takes over this glyph at precisely the same bounds.
                                     .graphicsLayer { alpha = if (pageMenuOpen && !menuBounds.value.isEmpty) 0f else 1f },
                                 onReload = model::reload,
-                                downloadAction = { modifier, fallback -> key(tab?.tabId) { DownloadShortcut(state, model, modifier, fallback) } },
+                                downloadAction = { modifier, available, fallback ->
+                                    key(tab?.tabId) { DownloadShortcut(state, model, modifier, available, fallback) }
+                                },
                                 onNew = { model.openNewTab(privateMode) }, onTabs = { model.toggleTabsPanel(true) },
                                 onBack = ::goBack, canGoBack = inLibrary || state.canGoBack,
                                 start = start, compact = compact, onExpand = { collapse.floatValue = 0f },

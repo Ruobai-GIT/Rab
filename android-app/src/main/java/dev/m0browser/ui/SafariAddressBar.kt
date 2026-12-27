@@ -65,7 +65,7 @@ internal fun SafariAddressBar(
     onVoice: (String) -> Unit,
     onPageMenu: () -> Unit,
     menuButton: Modifier,
-    downloadAction: @Composable (Modifier, @Composable () -> Unit) -> Unit,
+    downloadAction: @Composable (modifier: Modifier, available: Boolean, fallback: @Composable () -> Unit) -> Unit,
     onReload: () -> Unit,
     onNew: () -> Unit,
     onTabs: () -> Unit,
@@ -81,6 +81,7 @@ internal fun SafariAddressBar(
 ) = SafariTheme(privateMode = false) {
     val tab = state.selectedTab
     val privateMode = tab?.mode == 1u
+    val startHint = start && !privateMode
     // Some IMEs hide their own microphone in URL fields. Use normal text mode for
     // the alternate input path only, without changing URL entry on ordinary taps.
     var dictationKeyboard by remember(tab?.tabId, tab?.navSeq) { mutableStateOf(false) }
@@ -122,7 +123,12 @@ internal fun SafariAddressBar(
                         scaleY = scaleX
                         translationY = 9.dp.toPx() * compression
                     }.glass(bottom = true).blockWhen(!controlsReady), contentAlignment = Alignment.Center) {
-                        GlyphButton(SafariIcons.Back, "后退", Modifier.testTag("back"), canGoBack, 23.dp, onBack)
+                        val back: @Composable () -> Unit = {
+                            GlyphButton(SafariIcons.Back, "后退", Modifier.testTag("back"), canGoBack, 23.dp, onBack)
+                        }
+                        // Download history persists across launches. On a normal start page it
+                        // may use the inactive Back slot, but must never displace voice input.
+                        if (startHint) downloadAction(Modifier.size(48.dp), !canGoBack, back) else back()
                     }
                 }
             }
@@ -131,7 +137,6 @@ internal fun SafariAddressBar(
             Box(Modifier.weight(1f).heightIn(min = CompactTouchHeight).then(addressTarget).then(compactAction),
                 contentAlignment = Alignment.Center) {
                 AddressCapsule(addressPress, compact, compression, editing, height) {
-                    val startHint = start && !privateMode
                     // The grid belongs to the section picker. Keep the menu in the same place
                     // on start pages and documents, including the first frame of address editing.
                     if (startHint && editing < 1f) {
@@ -181,23 +186,21 @@ internal fun SafariAddressBar(
                     // without a hit target or any copy of the discarded text.
                     Box(slot.blockWhen(draft != null && editing <= ActionHandoff), contentAlignment = Alignment.Center) {
                         if (visible > 0f && editing < ActionHandoff) {
-                            downloadAction(Modifier.fillMaxSize().then(action)) {
-                                when {
-                                    start && !privateMode -> key(tab?.tabId, tab?.navSeq) {
-                                        VoiceSearch(Modifier.fillMaxSize(), enabled = tab != null && draft == null &&
-                                            !state.showTabsPanel && state.panel == null && state.downloadOffer == null &&
-                                            state.appLink == null, onText = { text ->
-                                            dictationKeyboard = false
-                                            onVoice(text)
-                                        }, onKeyboard = {
-                                            dictationKeyboard = true
-                                            onEdit()
-                                        })
-                                    }
-                                    start -> GlyphButton(SafariIcons.Plus, "新建无痕标签页", onClick = onNew)
-                                    else -> GlyphButton(SafariIcons.Reload, "重新加载", Modifier.testTag("reload"),
-                                        enabled = url.isNotEmpty() && !loading, size = 20.dp, onClick = onReload)
-                                }
+                            val trailing = Modifier.fillMaxSize().then(action)
+                            if (startHint) key(tab?.tabId, tab?.navSeq) {
+                                VoiceSearch(trailing, enabled = tab != null && draft == null &&
+                                    !state.showTabsPanel && state.panel == null && state.downloadOffer == null &&
+                                    state.appLink == null, onText = { text ->
+                                    dictationKeyboard = false
+                                    onVoice(text)
+                                }, onKeyboard = {
+                                    dictationKeyboard = true
+                                    onEdit()
+                                })
+                            } else downloadAction(trailing, true) {
+                                if (start) GlyphButton(SafariIcons.Plus, "新建无痕标签页", onClick = onNew)
+                                else GlyphButton(SafariIcons.Reload, "重新加载", Modifier.testTag("reload"),
+                                    enabled = url.isNotEmpty() && !loading, size = 20.dp, onClick = onReload)
                             }
                         }
                         if (editing > ActionHandoff) GoButton(editing, draft, onSubmit)
