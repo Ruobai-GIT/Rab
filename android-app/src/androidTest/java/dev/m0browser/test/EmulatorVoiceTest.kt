@@ -55,25 +55,32 @@ class EmulatorVoiceTest {
         // No speech activity is available on the affected devices. Only intercept
         // that activity, leaving Android's real speech and permission services alone.
         val monitor = object : Instrumentation.ActivityMonitor() {
+            @Volatile var attempts = 0
             override fun onStartActivity(intent: Intent?): Instrumentation.ActivityResult? {
-                if (intent?.action == RecognizerIntent.ACTION_RECOGNIZE_SPEECH) throw ActivityNotFoundException()
+                if (intent?.action == RecognizerIntent.ACTION_RECOGNIZE_SPEECH) {
+                    attempts++
+                    throw ActivityNotFoundException()
+                }
                 return super.onStartActivity(intent)
             }
         }
         instrumentation.addMonitor(monitor)
         try {
             ui.serviceInfo = requireNotNull(ui.serviceInfo).apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
-            fun permission(action: String, granted: Boolean) {
-                M0TestSupport.waitUntil("microphone permission $action", 15_000L) {
+            val controllers = listOf("com.android.permissioncontroller", "com.google.android.permissioncontroller")
+            fun permission(action: String, granted: Boolean, attempt: Int) {
+                // The request starts in a LaunchedEffect. Keep advancing Compose while
+                // Android opens its permission window, including on the retry path.
+                rule.waitUntil(15_000L) {
                     val dialog = ui.rootInActiveWindow ?: return@waitUntil false
-                    val pkg = dialog.packageName?.toString()
-                    if (pkg != "com.android.permissioncontroller" && pkg != "com.google.android.permissioncontroller") {
-                        return@waitUntil false
-                    }
-                    dialog.findAccessibilityNodeInfosByViewId("$pkg:id/permission_" + action + "_button").any {
-                        it.isVisibleToUser && it.isEnabled && it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    if (dialog.packageName?.toString() !in controllers) return@waitUntil false
+                    controllers.any { pkg ->
+                        dialog.findAccessibilityNodeInfosByViewId("$pkg:id/permission_${action}_button").any {
+                            it.isVisibleToUser && it.isEnabled && it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        }
                     }
                 }
+                assertEquals("One speech activity attempt per user action", attempt, monitor.attempts)
                 M0TestSupport.waitUntil("browser resumed after $action", 15_000L) {
                     ui.rootInActiveWindow?.packageName?.toString() == context.packageName && main {
                         rule.activity.lifecycle.currentState == Lifecycle.State.RESUMED &&
@@ -85,10 +92,10 @@ class EmulatorVoiceTest {
             }
             rule.awaitAddressControl("voice_search")
             rule.onNodeWithTag("voice_search").performTouchInput { click() }
-            permission("deny", false)
+            permission("deny", granted = false, attempt = 1)
             rule.onNodeWithTag("voice_keyboard").assertIsDisplayed()
             rule.onNodeWithTag("voice_action").assertTextEquals("重试").performClick()
-            permission("allow_foreground_only", true)
+            permission("allow_foreground_only", granted = true, attempt = 2)
             rule.waitUntil(20_000L) { rule.onAllNodesWithTag("address_go").fetchSemanticsNodes().size == 1 }
             rule.awaitAddressControl("address_go")
             rule.onNodeWithTag("address_bar").assertIsFocused().assertTextEquals("春天的西湖")
@@ -103,6 +110,12 @@ class EmulatorVoiceTest {
             instrumentation.sendStatus(0, Bundle().apply {
                 putString("voiceResult", "denied=true retry=true SpeechRecognizer=true synthetic=true editable=true sameTab=true")
             })
+        } catch (failure: Throwable) {
+            instrumentation.sendStatus(0, Bundle().apply {
+                putString("voiceFailure", "attempts=${monitor.attempts} window=${ui.rootInActiveWindow?.packageName} " +
+                    "audioPermission=${context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)}")
+            })
+            throw failure
         } finally {
             instrumentation.removeMonitor(monitor)
             ui.serviceInfo = previous

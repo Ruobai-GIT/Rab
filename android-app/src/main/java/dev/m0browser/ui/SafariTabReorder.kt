@@ -175,10 +175,9 @@ internal fun Modifier.reorderTabs(
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val finger = event.changes.singleOrNull()
-                    val cancelled = reorder.held !== lifted || finger == null || finger.id != down.id || finger.isConsumed
+                    val finger = event.changes.singleOrNull()?.takeIf { it.id == down.id && !it.isConsumed }
                     event.changes.forEach { it.consume() }
-                    if (cancelled || finger == null) {
+                    if (reorder.held !== lifted || finger == null) {
                         reorder.release()
                         if (event.changes.none { it.pressed }) break
                         continue // Suppress taps and swipes until all fingers are up.
