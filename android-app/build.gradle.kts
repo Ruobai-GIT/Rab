@@ -9,6 +9,8 @@ plugins {
 val workspaceDir = rootDir
 val cargoExe = System.getenv("CARGO") ?: "cargo"
 val ndkVersionValue = "28.2.13676358"
+// One version for all variants of a build. Re-running the same revision keeps its number.
+val rabBuild = providers.environmentVariable("GITHUB_RUN_NUMBER").map { it.toInt() }.orElse(0).get()
 
 val sdkDir: File = run {
     val localProps = File(workspaceDir, "local.properties")
@@ -90,8 +92,8 @@ android {
         applicationId = "dev.m0browser"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 20_000 + rabBuild
+        versionName = "0.2.$rabBuild"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testBuildType = "release"
         testProguardFile("proguard-test-rules.pro")
@@ -212,6 +214,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.webkit:webkit:1.16.0")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.zxing:core:3.5.3")
     // UniFFI Kotlin bindings load browser_bridge via JNA. JNA 5.16+ supports 16 KB page sizes; use AAR on Android.
     implementation("net.java.dev.jna:jna:5.17.0@aar")
 

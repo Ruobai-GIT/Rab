@@ -74,6 +74,7 @@ class BrowserHost(
     ) {
         // Keep high-frequency visual progress out of browser snapshots and security decisions.
         private val progress = MutableStateFlow(0)
+        var committedSeq: ULong? = null
         var binding: ViewBindingDto = binding
             set(value) {
                 if (field.navSeq != value.navSeq) progress.value = 0
@@ -88,6 +89,7 @@ class BrowserHost(
         fun onVisitRecorded() = Unit
         fun onDownloadRequested(binding: ViewBindingDto, request: DownloadRequest) = Unit
         fun onAppLinkRequested(offer: AppLinkOffer): Boolean = false
+        fun canFollowWindowLink(binding: ViewBindingDto): Boolean = false
     }
 
     fun interface FileChooserListener : Listener {
@@ -110,6 +112,7 @@ class BrowserHost(
     private val pendingPrivateTabIds = mutableSetOf<String>()
     private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
     private var pendingFileChooserRequestId: Long? = null
+    private val windowLink = WindowLink(appContext)
 
     @Volatile
     var lastStatusMessage: String? = null
@@ -135,10 +138,13 @@ class BrowserHost(
 
     fun detachActivity(activity: Activity) {
         if (activityRef?.get() === activity) {
+            windowLink.cancel()
             activityRef?.clear()
         }
         cancelPendingFileChooser()
     }
+
+    fun cancelWindowLink() = windowLink.cancel()
 
     fun addListener(listener: Listener) {
         synchronized(listeners) { listeners.add(listener) }
@@ -597,6 +603,8 @@ class BrowserHost(
                 val restored = restoredUrl ?: return false
                 val delta = bridge.applyPageEvent(inst.binding, "page_commit_visible", restored, "", 0, false)
                 inst.binding = inst.binding.copy(navSeq = delta.activeNavSeq)
+                inst.committedSeq = delta.activeNavSeq
+                inst.lastTopUrl = delta.confirmedUrl.ifBlank { restored }
                 true
             } else {
                 savedBundles.remove(tabId)
@@ -630,6 +638,7 @@ class BrowserHost(
         s.displayZoomControls = false
         s.setSupportZoom(true)
         s.setSaveFormData(false)
+        BrowserIdentity.load(appContext).applyTo(webView)
         webView.isSaveEnabled = false
         webView.setSaveFromParentEnabled(false)
 
@@ -655,6 +664,25 @@ class BrowserHost(
             // No external intent, public file, or second request until a user confirms this offer.
             emitPageState(inst, "已阻止自动下载，确认后才会保存文件")
             synchronized(listeners) { listeners.toList() }.forEach { it.onDownloadRequested(inst.binding, request) }
+        }
+    }
+
+    fun applyBrowserIdentity(identity: BrowserIdentity) {
+        ensureMainThread()
+        val selected = getSelectedViewInstance()
+        var refresh = false
+        // Apply future requests in live background tabs without reloading their forms.
+        for (instance in instances.values) {
+            if (instance.destroyed) continue
+            val changed = identity.applyTo(instance.webView)
+            if (instance === selected) refresh = changed
+        }
+        // WebView restarts an in-flight load itself when its UA changes. Loading the last
+        // committed URL in that case would throw away the user's pending navigation.
+        if (refresh && selected != null && selected.lastManualError == null && !selected.sslErrorPending &&
+            bridge.snapshot().tabs.any { it.tabId == selected.tabId && it.isSelected && !it.loading &&
+                it.confirmedUrl == selected.webView.url && NavigationSecurityPolicy.isAllowedExternalViewUri(it.confirmedUrl) }) {
+            reloadSelected()
         }
     }
 
@@ -752,6 +780,7 @@ class BrowserHost(
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             val inst = liveInstance(view) ?: return
+            windowLink.cancelFor(inst.tabId)
             if (url.isNullOrBlank()) return
             if (!NavigationSecurityPolicy.isWebUrl(url)) {
                 // Non-web scheme attempt slipped through: stop and refuse to treat as secure content.
@@ -800,6 +829,8 @@ class BrowserHost(
                 val delta = bridge.applyPageEvent(inst.binding.copy(navSeq = seq.toULong()), "page_commit_visible", url, "", 0, false)
                 if (delta.activeNavSeq == inst.binding.navSeq) {
                     inst.lastTopUrl = delta.confirmedUrl.ifBlank { url }
+                    inst.committedSeq = inst.binding.navSeq
+                    BrowserIdentity.applyDesktopViewport(view, url)
                     inst.lastManualError = null
                     inst.sslErrorPending = false
                     lastSelectedFirstPaintMs = System.currentTimeMillis() - lastSelectedLoadStartedMs
@@ -822,6 +853,8 @@ class BrowserHost(
                 if (delta.activeNavSeq != inst.binding.navSeq) return
                 if (inst.lastManualError == null) {
                     inst.lastTopUrl = topUrl
+                    inst.committedSeq = inst.binding.navSeq
+                    BrowserIdentity.applyDesktopViewport(view, topUrl)
                     val statusText = if (delta.toastCode == "ssl_error_cancelled") {
                         "证书验证失败，已中止连接"
                     } else {
@@ -896,6 +929,18 @@ class BrowserHost(
         }
     }
 
+    private fun mayFollowWindowLink(inst: ViewInstance, binding: ViewBindingDto, source: String): Boolean {
+        val view = inst.webView
+        // A slow image can keep a committed page loading. History API navigation can
+        // change its path or fragment without replacing that document.
+        if (inst.destroyed || inst.binding != binding || getSelectedViewInstance() !== inst ||
+            inst.lastManualError != null || inst.sslErrorPending || !view.isShown || !view.hasWindowFocus() ||
+            !view.isAttachedToWindow || view.url != source || inst.committedSeq != binding.navSeq ||
+            !NavigationSecurityPolicy.isWebUrl(source) || originOf(source) != originOf(inst.lastTopUrl) ||
+            !isPrivateRequestedProfileMatches(inst)) return false
+        return synchronized(listeners) { listeners.toList() }.any { it.canFollowWindowLink(binding) }
+    }
+
     private inner class M0WebChromeClient(private val expectedTabId: String) : WebChromeClient() {
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             val inst = viewInstanceByWebView[view] ?: return
@@ -924,13 +969,18 @@ class BrowserHost(
             isUserGesture: Boolean,
             resultMsg: android.os.Message?,
         ): Boolean {
-            val message = if (isUserGesture) {
-                "弹窗窗口未在 M0 打开，请在当前标签继续操作"
-            } else {
-                "已拦截非用户手势触发的弹窗"
+            if (!isUserGesture || resultMsg == null) return false
+            val inst = viewInstanceByWebView[view] ?: return false
+            val binding = inst.binding
+            val source = view.url ?: return false
+            if (expectedTabId != inst.tabId || !mayFollowWindowLink(inst, binding, source)) return false
+            return windowLink.capture(resultMsg, inst.tabId, inst.profileName) { url ->
+                // A tab switch, a new document or an overlay invalidates the original gesture.
+                if (mayFollowWindowLink(inst, binding, source)) {
+                    val target = bridge.resolveInput(url, DEFAULT_SEARCH_ENGINE_ID, "in_page")
+                    if (target.action == "load") target.url?.let { submitAddressInput(inst.tabId, it) }
+                }
             }
-            viewInstanceByWebView[view]?.let { emitPageState(it, message) }
-            return false
         }
 
         override fun onGeolocationPermissionsShowPrompt(
@@ -1074,6 +1124,7 @@ class BrowserHost(
 
     private fun destroyViewForTab(tabId: String, saveBundle: Boolean) {
         val inst = instances.remove(tabId) ?: return
+        windowLink.cancelFor(tabId)
         viewInstanceByWebView.remove(inst.webView)
         if (pendingFileChooserRequestId != null &&
             fileChooserRules.currentPending()?.binding?.tabId == tabId
@@ -1111,6 +1162,7 @@ class BrowserHost(
 
     private fun renderSelectedTab() {
         val selected = bridge.snapshot().selectedTabId
+        windowLink.cancelUnlessSelected(selected)
         for ((tid, inst) in instances) {
             if (inst.destroyed) continue
             val shouldShow = tid == selected
@@ -1125,8 +1177,12 @@ class BrowserHost(
                             ),
                         )
                     }
+                    val returning = inst.webView.visibility != android.view.View.VISIBLE
                     inst.webView.visibility = android.view.View.VISIBLE
                     inst.webView.bringToFront()
+                    if (returning && inst.lastManualError == null && !inst.sslErrorPending) {
+                        inst.webView.url?.let { BrowserIdentity.applyDesktopViewport(inst.webView, it) }
+                    }
                 } else {
                     inst.webView.visibility = android.view.View.GONE
                 }
@@ -1190,6 +1246,7 @@ class BrowserHost(
 
     fun releaseAll() {
         ensureMainThread()
+        windowLink.cancel()
         cancelPendingFileChooser()
         val ids = instances.keys.toList()
         for (id in ids) {
@@ -1233,6 +1290,7 @@ class BrowserHost(
 
     private fun handleRendererGone(view: WebView): Boolean {
         val inst = viewInstanceByWebView[view] ?: return true
+        windowLink.cancelFor(inst.tabId)
         val binding = inst.binding
         val wasSelected = bridge.snapshot().selectedTabId == inst.tabId
         val action = try {

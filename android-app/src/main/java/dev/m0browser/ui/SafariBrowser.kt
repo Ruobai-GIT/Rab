@@ -62,6 +62,7 @@ import dev.m0browser.BrowserPanel
 import dev.m0browser.BrowserUiState
 import dev.m0browser.BrowserViewModel
 import dev.m0browser.browser.NavigationSecurityPolicy
+import dev.m0browser.scan.RabQrScanner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -131,6 +132,7 @@ internal fun SafariBrowser(
     val addressTarget = remember { mutableStateOf(Rect.Zero) }
     val menuBounds = remember { mutableStateOf(Rect.Zero) }
     val pageMenuOpen = state.panel == BrowserPanel.Page
+    val pageBlocked = pageMenuOpen || state.panel == BrowserPanel.Scanner || state.panel == BrowserPanel.Identity
     val menuFocus = remember { FocusRequester() }
     var buttonFocused by remember { mutableStateOf(false) }
     var returnToButton by remember(tab?.tabId) { mutableStateOf(false) }
@@ -159,8 +161,8 @@ internal fun SafariBrowser(
         shrink.value != collapse.floatValue || (shrink.value > 0f && shrink.value < 1f)
     } }
     val controlsReady = !compact && !moving && !chrome.isRunning && !chrome.currentState && draft == null
-    LaunchedEffect(pageMenuOpen) {
-        if (!pageMenuOpen && returnToButton) {
+    LaunchedEffect(pageBlocked) {
+        if (!pageBlocked && returnToButton) {
             returnToButton = false
             if (controlsReady && !active && state.panel == null) menuFocus.requestFocus()
         }
@@ -205,7 +207,7 @@ internal fun SafariBrowser(
                 .graphicsLayer { alpha = if (hidden) 0f else 1f }
                 .then(if (motion.dragging) Modifier.clearAndSetSemantics { } else Modifier.blockWhen(true))
             val backdrop = rememberMenuBackdrop(pageMenuOpen && !privateMode && !active)
-            Box(Modifier.fillMaxSize().then(surface).menuBackdrop(backdrop).blockWhen(pageMenuOpen)) {
+            Box(Modifier.fillMaxSize().then(surface).menuBackdrop(backdrop).blockWhen(pageBlocked)) {
                 if (start && !privateMode) {
                     val background = if (session == null) Modifier else Modifier
                         .pageToTile(session, tab?.tabId, progress, wallpaper = true, placeholder = true)
@@ -235,7 +237,7 @@ internal fun SafariBrowser(
                                         .floatingPage(footerRaised, webIme, controlsHeight, progress)
                                 }
                                 AndroidView(factory = { webContainer }, modifier = document, update = {
-                                    it.importantForAccessibility = if (active || draft != null || pageMenuOpen) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                    it.importantForAccessibility = if (active || draft != null || pageBlocked) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                                         else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                                     it.visibility = if (start || restore || hidden) View.INVISIBLE else View.VISIBLE
                                 })
@@ -286,7 +288,10 @@ internal fun SafariBrowser(
                                     val result = model.submitInput(text)
                                     if (result != "noop" && result != "error" && !result.startsWith("reject")) endEdit()
                                 },
-                                onEdit = { draft = TextFieldValue(url, TextRange(0, url.length)) },
+                                onEdit = {
+                                    model.beginAddressEdit()
+                                    draft = TextFieldValue(url, TextRange(0, url.length))
+                                },
                                 onVoice = { text ->
                                     val current = model.uiState.value
                                     val target = current.selectedTab
@@ -326,9 +331,22 @@ internal fun SafariBrowser(
             } else if (offer != null && !active) key(offer) {
                 DownloadPrompt(offer, model)
             } else if (shown != null && !active && (shown != BrowserPanel.Downloads || tab != null)) key(tab?.tabId) {
-                if (shown == BrowserPanel.Page) {
-                    PagePopover(menuBounds.value, backdrop, state, model, footerRaised) { footerRaised = !footerRaised }
-                } else BrowserSheet(shown, state, model, prefs)
+                when (shown) {
+                    BrowserPanel.Page -> PagePopover(menuBounds.value, backdrop, state, model, footerRaised) {
+                        footerRaised = !footerRaised
+                    }
+                    BrowserPanel.Identity -> SafariIdentity(state.identity, model::setBrowserIdentity, model::dismissPanel)
+                    BrowserPanel.Scanner -> RabQrScanner(onDismiss = model::dismissPanel, onOpen = { url ->
+                        val current = model.uiState.value
+                        if (current.panel == BrowserPanel.Scanner && current.selectedTab?.tabId == tab?.tabId &&
+                            NavigationSecurityPolicy.isAllowedExternalViewUri(url)) {
+                            returnToButton = false
+                            model.dismissPanel()
+                            model.submitInput(url)
+                        }
+                    })
+                    else -> BrowserSheet(shown, state, model, prefs)
+                }
             }
         }
     }
@@ -395,7 +413,7 @@ private fun BrowserSheet(
                 BrowserPanel.Start -> Column(Modifier.verticalScroll(rememberScrollState())) {
                     StartSettings(prefs) { finish(page) }
                 }
-                BrowserPanel.Page -> Unit // The address button owns its anchored popover.
+                BrowserPanel.Page, BrowserPanel.Identity, BrowserPanel.Scanner -> Unit // Owned by SafariBrowser.
             }
         }
     }

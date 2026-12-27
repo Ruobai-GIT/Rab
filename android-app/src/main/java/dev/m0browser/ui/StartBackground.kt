@@ -134,6 +134,9 @@ internal fun StartSettings(prefs: StartPreferences, onDone: () -> Unit) {
                 }
             }
         }
+        Text("Rab  ·  ${dev.m0browser.BuildConfig.VERSION_NAME}", fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp))
     }
 }
 

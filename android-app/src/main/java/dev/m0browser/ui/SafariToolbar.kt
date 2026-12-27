@@ -20,18 +20,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,6 +124,7 @@ internal fun SheetAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     destructive: Boolean = false,
+    detail: String? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -138,6 +143,12 @@ internal fun SheetAction(
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(21.dp).pressFeedback(source), tint)
         Text(label, fontSize = 16.sp, color = tint)
+        if (detail != null) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                Text(detail, color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 17.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
@@ -195,7 +206,7 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
                     Modifier.testTag("toggle_page_bottom")) { afterDismiss(toggleFooter) }
             }
             if (!privateMode && state.activePage != null) {
-                var stay by remember(url) { androidx.compose.runtime.mutableStateOf(model.keepLinksOnWeb(url)) }
+                var stay by remember(url) { mutableStateOf(model.keepLinksOnWeb(url)) }
                 SheetAction(if (stay) "已禁止此网站打开 App" else "打开 App 前询问",
                     if (stay) SafariIcons.Lock else SafariIcons.OpenApp, Modifier.testTag("site_app_links")) {
                     if (canAct()) {
@@ -227,8 +238,28 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
                 afterDismiss { model.showPanel(BrowserPanel.Start) }
             }
         }
+        SheetAction("扫一扫", SafariIcons.Scan, Modifier.testTag("scan_qr")) {
+            afterDismiss { model.showPanel(BrowserPanel.Scanner) }
+        }
         SheetAction("下载项目", SafariIcons.Download, Modifier.testTag("menu_downloads")) {
             afterDismiss { model.openDownloads() }
+        }
+        MenuDivider()
+        var desktop by remember(state.identity) { mutableStateOf(state.identity.desktop) }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).testTag("desktop_mode")
+            .toggleable(desktop, role = Role.Switch) { enable ->
+                if (!canAct()) return@toggleable
+                desktop = enable
+                afterDismiss { model.setBrowserIdentity(state.identity.copy(desktop = enable)) }
+            }.heightIn(min = 50.dp).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(SafariIcons.Desktop, null, Modifier.size(21.dp), colors.onSurface)
+            Text("电脑模式", Modifier.weight(1f), fontSize = 16.sp, color = colors.onSurface)
+            Switch(checked = desktop, onCheckedChange = null)
+        }
+        SheetAction("浏览器标识", SafariIcons.Identity, Modifier.testTag("browser_identity"),
+            detail = state.identity.effectiveLabel) {
+            afterDismiss { model.showPanel(BrowserPanel.Identity) }
         }
         MenuDivider()
         SheetAction("新建标签页", SafariIcons.Plus, Modifier.testTag("new_normal_button")) {

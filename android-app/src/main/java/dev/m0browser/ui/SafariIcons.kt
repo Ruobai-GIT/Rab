@@ -30,6 +30,9 @@ internal object SafariIcons {
         }.build()
 
     val Download = outline("Download", "M12 3V16M6.5 10.5 12 16l5.5-5.5M4 20H20", 1.9f)
+    val Scan = outline("Scan", "M3 8V5Q3 3 5 3H8M16 3H19Q21 3 21 5V8M21 16V19Q21 21 19 21H16M8 21H5Q3 21 3 19V16M5 12H19M8 8H11M13 16H16", 1.9f)
+    val Desktop = outline("Desktop", "M4 4H20Q22 4 22 6V15Q22 17 20 17H4Q2 17 2 15V6Q2 4 4 4ZM12 17V21M8 21H16")
+    val Identity = outline("Identity", "M2 12A10 10 0 1 1 22 12A10 10 0 1 1 2 12M2 12H22M12 2C6 7 6 17 12 22C18 17 18 7 12 2Z")
     val Page = outline("Page", "M4 4H20V12H4ZM4 16H20M4 20H14", 1.8f)
     val Mic = outline("Mic", "M8 6a4 4 0 0 1 8 0v5a4 4 0 0 1 -8 0ZM4.8 10.5v.5a7.2 7.2 0 0 0 14.4 0v-.5M12 18.3V22M8.7 22H15.3", 1.9f)
     val Reading = outline("Reading", "M10 12a4 4 0 1 1 -8 0a4 4 0 1 1 8 0M22 12a4 4 0 1 1 -8 0a4 4 0 1 1 8 0M10 12Q12 10.5 14 12M1 11H2M22 11H23", 1.7f)

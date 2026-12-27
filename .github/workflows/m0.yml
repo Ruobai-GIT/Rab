@@ -121,7 +121,9 @@ jobs:
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify android-app/build/outputs/apk/release/android-app-release.apk > artifacts/release-certs.txt
           fi
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging \
-            android-app/build/outputs/apk/release/android-app-release.apk | head -n 10 | tee artifacts/aapt-badging.txt
+            android-app/build/outputs/apk/release/android-app-release.apk > artifacts/aapt-badging.txt
+          grep -F "package: name='dev.m0browser' versionCode='$((20000 + GITHUB_RUN_NUMBER))' versionName='0.2.$GITHUB_RUN_NUMBER'" artifacts/aapt-badging.txt
+          grep -Fx "application-label:'Rab'" artifacts/aapt-badging.txt
 
       - name: Collect APKs into flat artifacts directory
         run: |
@@ -138,6 +140,8 @@ jobs:
             artifacts/alignment-release.json
             artifacts/alignment-debug.json
             artifacts/alignment-test.json
+            artifacts/aapt-badging.txt
+            artifacts/release-certs.txt
           retention-days: 14
 
   emulator-tests:

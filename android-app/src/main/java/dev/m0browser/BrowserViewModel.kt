@@ -6,6 +6,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.m0browser.browser.BrowserHost
+import dev.m0browser.browser.BrowserIdentity
 import dev.m0browser.browser.AppLinkOffer
 import dev.m0browser.browser.AppLinks
 import dev.m0browser.browser.AppTarget
@@ -43,10 +44,11 @@ class DownloadOffer(val binding: ViewBindingDto, val request: DownloadRequest) {
 
 data class ReadingEntry(val url: String, val title: String, val added: Long)
 
-enum class BrowserPanel { Page, Start, Library, Downloads }
+enum class BrowserPanel { Page, Start, Library, Downloads, Identity, Scanner }
 
 data class BrowserUiState(
     val snapshot: BrowserSnapshotDto? = null,
+    val identity: BrowserIdentity = BrowserIdentity(),
     val statusMessage: String? = null,
     val showTabsPanel: Boolean = false,
     val panel: BrowserPanel? = null,
@@ -84,7 +86,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     // The reading queue is independent of Rust bookmarks. A single entry can be updated
     // without rewriting the rest, and normal schema upgrades leave both collections intact.
     private val reading = app.getSharedPreferences("reading_list", Application.MODE_PRIVATE)
-    private val _uiState = MutableStateFlow(BrowserUiState(readingList = reading.all.mapNotNull { (url, value) ->
+    private val _uiState = MutableStateFlow(BrowserUiState(identity = BrowserIdentity.load(app), readingList = reading.all.mapNotNull { (url, value) ->
         if (value !is String || !NavigationSecurityPolicy.isAllowedExternalViewUri(url)) return@mapNotNull null
         runCatching {
             val row = JSONObject(value)
@@ -111,6 +113,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     private val hostListener = object : BrowserHost.Listener {
         override fun onVisitRecorded() = refreshLibrary()
+
+        override fun canFollowWindowLink(binding: ViewBindingDto): Boolean {
+            val state = uiState.value
+            return state.selectedTab?.tabId == binding.tabId && selectedView()?.binding == binding &&
+                state.panel == null && !state.showTabsPanel && state.downloadOffer == null && state.appLink == null &&
+                appRef.pendingActivity?.lifecycle?.currentState == Lifecycle.State.RESUMED
+        }
 
         override fun onDownloadRequested(binding: ViewBindingDto, request: DownloadRequest) {
             val state = uiState.value
@@ -246,7 +255,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         h.openExternalViewUrl(url)
     }
 
+    fun beginAddressEdit() {
+        host?.cancelWindowLink()
+    }
+
     fun showPanel(panel: BrowserPanel, section: String = uiState.value.libraryTab) {
+        host?.cancelWindowLink()
         _uiState.value = uiState.value.copy(panel = panel, libraryTab = section, showTabsPanel = false,
             downloadOffer = null, appLink = null)
         if (panel == BrowserPanel.Library) refreshLibrary()
@@ -257,6 +271,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissPanel() {
         _uiState.value = uiState.value.copy(panel = null)
+    }
+
+    fun setBrowserIdentity(identity: BrowserIdentity) {
+        val previous = uiState.value.identity
+        _uiState.value = uiState.value.copy(panel = null, identity = identity)
+        if (previous == identity) return
+        identity.save(appRef)
+        host?.applyBrowserIdentity(identity)
     }
 
     fun dismissDownloadOffer() {
@@ -434,6 +456,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleTabsPanel(show: Boolean) {
+        if (show) host?.cancelWindowLink()
         if (show) dismissAppLink()
         if (show) capturePreview()
         _uiState.value = uiState.value.copy(showTabsPanel = show, panel = if (show) null else uiState.value.panel)

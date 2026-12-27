@@ -4,7 +4,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -47,6 +46,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -92,6 +92,44 @@ private fun Modifier.menuScrollEdges(scroll: ScrollState): Modifier = drawWithCa
     }
 }
 
+/** Only the glass and its clipping window change size. The rows always use the
+ * final menu width, font size and scroll range, even at the first visible pixel. */
+private class MenuReveal(
+    val anchor: Rect, val left: Int, val edge: Int, val width: Int, val up: Boolean,
+    val seed: Int, val progress: State<Float>,
+) {
+    private val rise = CubicBezierEasing(.24f, .12f, .18f, 1f)
+    // Establish the width early, then uncover the actions from the button outwards.
+    private fun spread() = SafariMotion.settle.transform((progress.value / .66f).coerceIn(0f, 1f))
+    fun offsetX() = ((anchor.center.x - left - seed * .5f) * (1f - spread())).roundToInt()
+    fun offsetY(): Int {
+        val start = anchor.center.y + (if (up) .5f else -.5f) * seed
+        return ((start - edge) * (1f - SafariMotion.smooth(progress.value / .53f))).roundToInt()
+    }
+
+    fun window() = Modifier.layout { measurable, constraints ->
+        val rows = measurable.measure(constraints)
+        val w = (seed + (width - seed) * spread()).roundToInt().coerceIn(1, width)
+        val h = (seed + (rows.height - seed) * rise.transform(progress.value)).roundToInt().coerceAtLeast(1)
+        layout(w, h) {
+            // The rim travels over the content. Never scale glyphs or wrap text to the opening.
+            rows.place(-offsetX(), if (up) h - rows.height else 0)
+        }
+    }
+}
+
+private fun Modifier.revealEdge(reveal: MenuReveal): Modifier = drawWithCache {
+    val depth = minOf(24.dp.toPx(), size.height * .35f).coerceAtLeast(1f)
+    val mask = if (reveal.up) Brush.verticalGradient(listOf(Color.Black, Color.Transparent), endY = depth)
+        else Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = size.height - depth)
+    onDrawWithContent {
+        drawContent()
+        if (reveal.progress.value < 1f) {
+            drawRect(mask, alpha = SafariMotion.smooth((1f - reveal.progress.value) / .29f), blendMode = BlendMode.DstOut)
+        }
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun PagePopover(
@@ -128,11 +166,11 @@ internal fun PagePopover(
     }
     LaunchedEffect(closing) {
         if (closing) {
-            progress.animateTo(0f, tween(185, easing = CubicBezierEasing(.36f, .02f, .32f, 1f)))
+            val duration = (205f * progress.value).roundToInt()
+            progress.animateTo(0f, tween(duration, easing = CubicBezierEasing(.26f, .53f, .42f, .81f)))
             complete()
         } else {
-            progress.animateTo(1f, spring(dampingRatio = .79f, stiffness = 480f, visibilityThreshold = .002f),
-                initialVelocity = if (progress.value == 0f) 6f else 0f)
+            progress.animateTo(1f, tween((296f * (1f - progress.value)).roundToInt(), easing = LinearEasing))
         }
     }
     val focus = remember { FocusRequester() }
@@ -169,19 +207,19 @@ internal fun PagePopover(
         val height = maxOf(above, below, 1)
         val y = if (up) top else bottom - height
         val shape = RoundedCornerShape(27.dp)
+        val edge = if (up) y + height else y
+        val seed = minOf(with(density) { 34.dp.roundToPx() }, width, height)
+        val reveal = remember(anchor, x, edge, width, up, seed) {
+            MenuReveal(anchor, x, edge, width, up, seed, progress.asState())
+        }
         val disabled by remember(closing) { derivedStateOf { closing || progress.value < .82f } }
         // The empty part of this column has no touch handler. Taps there hit the scrim.
         Box(Modifier.absoluteOffset { IntOffset(x, y) }.size(
             with(density) { width.toDp() }, with(density) { height.toDp() }),
-            contentAlignment = if (up) Alignment.BottomCenter else Alignment.TopCenter) {
-            Box(Modifier.fillMaxWidth().graphicsLayer {
+            contentAlignment = if (up) AbsoluteAlignment.BottomLeft else AbsoluteAlignment.TopLeft) {
+            Box(Modifier.absoluteOffset { IntOffset(reveal.offsetX(), reveal.offsetY()) }.graphicsLayer {
                 val p = progress.value
-                val originY = if (up) y + height - size.height else y.toFloat()
-                translationX = (anchor.center.x - x - size.width / 2f) * (1f - p)
-                translationY = (anchor.center.y - originY - size.height / 2f) * (1f - p)
-                scaleX = p + (1f - p) * (anchor.width / size.width)
-                scaleY = p + (1f - p) * (anchor.height / size.height)
-                alpha = SafariMotion.smooth(p / .25f)
+                alpha = SafariMotion.smooth(p / .15f)
                 this.shape = shape
                 clip = true
                 shadowElevation = 20.dp.toPx() * p.coerceIn(0f, 1f)
@@ -192,8 +230,8 @@ internal fun PagePopover(
                 LaunchedEffect(focus) { focus.requestFocus() }
                 if (backdrop != null) {
                     Box(Modifier.matchParentSize().blur(19.dp).drawBehind {
-                        val originY = if (up) y + height - size.height else y.toFloat()
-                        translate(-x.toFloat(), -originY) { drawLayer(backdrop) }
+                        val originY = edge + reveal.offsetY() - (if (up) size.height else 0f)
+                        translate(-(x + reveal.offsetX()).toFloat(), -originY) { drawLayer(backdrop) }
                     })
                 }
                 val tint = if (dark) Color(0xFF24252A) else Color(0xFFFCFCFF)
@@ -205,10 +243,13 @@ internal fun PagePopover(
                     .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(if (dark) .36f else .98f),
                         Color.White.copy(.10f), Color.White.copy(if (dark) .17f else .73f))), shape))
                 val scroll = rememberScrollState()
-                Box(Modifier.fillMaxWidth().blockWhen(disabled).graphicsLayer {
-                    alpha = SafariMotion.smooth((progress.value - .14f) / .58f)
-                    if (scroll.maxValue > 0) compositingStrategy = CompositingStrategy.Offscreen
-                }.menuScrollEdges(scroll).testTag("page_menu_scroll").verticalScroll(scroll)) {
+                Box(Modifier.graphicsLayer {
+                    alpha = SafariMotion.smooth((progress.value - .09f) / .24f)
+                    if (progress.value < 1f) compositingStrategy = CompositingStrategy.Offscreen
+                }.revealEdge(reveal).then(reveal.window()).fillMaxWidth().testTag("page_menu_contents")
+                    .blockWhen(disabled).graphicsLayer {
+                        if (scroll.maxValue > 0) compositingStrategy = CompositingStrategy.Offscreen
+                    }.menuScrollEdges(scroll).testTag("page_menu_scroll").verticalScroll(scroll)) {
                     PageMenu(state, model, { close(it) }, footerRaised, toggleFooter) { !closing && current() }
                 }
             }

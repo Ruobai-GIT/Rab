@@ -83,7 +83,7 @@ internal fun Modifier.footerGesture(
 
 /** Keep Chromium full height during normal browsing and move its actual hit targets
  * with the footer. With a web keyboard, resize from the bottom so the first field
- * stays visible. Extend just the document's last row under the floating controls. */
+ * stays visible. Continue the page's background colors under the floating controls. */
 @Composable
 internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsHeight: IntState, overview: State<Float>): Modifier {
     val amount = animateFloatAsState(if (raised) 1f else 0f, tween(230, easing = SafariMotion.settle),
@@ -108,22 +108,39 @@ internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsH
             content.place(0, if (keyboard) 0 else -space())
         }
     }.drawWithCache {
-        // Rasterize the document once. Replaying the WebView draw commands with
-        // a one-pixel clip can cause Chromium to discard tiles in the visible page.
+        // Draw Chromium only once, at full size. Replaying a clipped WebView can
+        // cause it to discard visible tiles. Keep the samples in GPU layers owned
+        // by this draw cache, including on Android 10 and 11 without RenderEffect.
         val page = obtainGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
-        val edge = obtainGraphicsLayer().apply { clip = true }
-        val height = size.height
-        val row = IntSize(size.width.roundToInt(), 1)
+        // A single stretched row turns clipped glyphs and radio buttons into
+        // vertical streaks. Halve both axes in steps so bilinear filtering mixes
+        // the whole bottom band, not just a few isolated pixels from the page.
+        val band = Integer.highestOneBit(minOf(44.dp.roundToPx(), size.height.roundToInt()).coerceAtLeast(1))
+        val levels = List(band.countTrailingZeroBits().coerceAtLeast(1)) {
+            obtainGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
+        }
         onDrawWithContent {
             val extra = space()
-            if (extra <= 0 || row.width == 0 || height < 1f) {
+            if (extra <= 0 || size.width < 1f || size.height < 1f) {
                 drawContent()
             } else {
                 page.record { this@onDrawWithContent.drawContent() }
                 drawLayer(page)
-                edge.record(size = row) { translate(top = 1f - height) { drawLayer(page) } }
-                translate(top = height) {
-                    scale(1f, extra.toFloat(), pivot = Offset.Zero) { drawLayer(edge) }
+                var edge = page
+                for (level in levels) {
+                    val source = edge
+                    val width = source.size.width
+                    val rows = minOf(source.size.height, band)
+                    val target = IntSize(maxOf(1, width / 2), maxOf(1, rows / 2))
+                    level.record(size = target) {
+                        scale(size.width / width, size.height / rows, pivot = Offset.Zero) {
+                            translate(top = (rows - source.size.height).toFloat()) { drawLayer(source) }
+                        }
+                    }
+                    edge = level
+                }
+                translate(top = size.height) {
+                    scale(size.width / edge.size.width, extra.toFloat(), pivot = Offset.Zero) { drawLayer(edge) }
                 }
             }
         }

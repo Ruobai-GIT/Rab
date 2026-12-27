@@ -187,6 +187,13 @@ class SafariUiTest {
     @Test
     fun launchResourcesMatchTheDayAndNightBrowser() {
         val app = M0TestSupport.context()
+        assertEquals("dev.m0browser", app.packageName)
+        assertEquals("Rab", app.applicationInfo.loadLabel(app.packageManager).toString())
+        val apk = app.packageManager.getPackageInfo(app.packageName, 0)
+        val build = requireNotNull(apk.versionName).removePrefix("0.2.").toLong()
+        assertEquals("0.2.$build", apk.versionName)
+        assertEquals(20_000L + build, apk.longVersionCode)
+        println("Rab ${apk.versionName} (${apk.longVersionCode}) ${app.packageName}")
         val icon = app.applicationInfo.loadIcon(app.packageManager)
         assertTrue("launcher must resolve the packaged adaptive icon", icon is AdaptiveIconDrawable)
         fun color(mode: Int): Int {
@@ -1132,6 +1139,13 @@ class SafariUiTest {
     @Test
     fun pageMenuOpensFromItsButtonAndReturnsWithoutTouchingThePage() {
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        // Read the full row layout before clipping. An ordinary boundsInRoot() would
+        // report only the part inside the opening and could hide scaling regressions.
+        fun contents(): Rect {
+            val node = rule.onNodeWithTag("page_menu_contents", useUnmergedTree = true).fetchSemanticsNode()
+            val top = node.positionInRoot
+            return Rect(top.x, top.y, top.x + node.size.width, top.y + node.size.height)
+        }
         fun back() = M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
         val button = bounds("page_menu")
         val address = bounds("address_capsule")
@@ -1156,11 +1170,18 @@ class SafariUiTest {
         val animated = ValueAnimator.areAnimatorsEnabled()
         rule.mainClock.autoAdvance = false
         var entering: Rect? = null
+        var first: Rect? = null
+        var rows: Rect? = null
         try {
             rule.onNodeWithTag("page_menu").performSemanticsAction(SemanticsActions.OnClick)
-            sampleFlight("56-open", 1..5)
-            if (animated) entering = bounds("page_popover")
-            sampleFlight("56-open", 6..19)
+            sampleFlight("56-open", 1..2)
+            if (animated) first = bounds("page_popover")
+            sampleFlight("56-open", 3..5)
+            if (animated) {
+                entering = bounds("page_popover")
+                rows = contents()
+            }
+            sampleFlight("56-open", 6..21)
         } finally { rule.mainClock.autoAdvance = true }
         val menu = bounds("page_popover")
         rule.onNodeWithTag("menu_edit_start").assertIsDisplayed()
@@ -1168,24 +1189,33 @@ class SafariUiTest {
         assertTrue("popover must float above $button: $menu", button.top - menu.bottom in density..(18 * density))
         assertTrue(button.center.x in menu.left..menu.right && menu.left > window.left && menu.right < window.right)
         assertTrue(menu.top > window.top && menu.width < window.width * .97f)
-        fun checkTravel(phase: String, moving: Rect) {
-            sample(phase, moving)
-            assertTrue("$phase $button -> $moving -> $menu", moving.width in button.width..menu.width &&
-                moving.height < menu.height && moving.center.y in menu.center.y..button.center.y)
-            val travel = (moving.width - button.width) / (menu.width - button.width)
-            val expected = button.center + (menu.center - button.center) * travel
-            assertEquals(expected.x, moving.center.x, 3f)
-            assertEquals(expected.y, moving.center.y, 5f)
+        first?.let {
+            sample("origin", it)
+            assertTrue("first glass frame $it must overlap the tapped icon $button", it.contains(button.center))
+            assertTrue("glass must start near the button: $it", it.width < menu.width * .5f && it.height < menu.height * .25f)
         }
-        entering?.let { checkTravel("opening", it) }
+        fun checkTravel(phase: String, moving: Rect, content: Rect) {
+            sample(phase, moving)
+            sample("$phase-content", content)
+            assertTrue("$phase $button -> $moving -> $menu", moving.width in button.width..menu.width &&
+                moving.height < menu.height && moving.center.y in menu.center.y..button.center.y &&
+                button.center.x in moving.left..moving.right)
+            assertTrue("glass should open across, then up: $moving -> $menu",
+                moving.width / menu.width > moving.height / menu.height + .07f)
+            assertEquals("rows should stay fixed horizontally", menu.left, content.left, 2f)
+            assertEquals("text must always have its full width", menu.width, content.width, 2f)
+            assertEquals("row layout must not shrink", menu.height, content.height, 2f)
+            assertEquals("reveal must be anchored on the lower edge", moving.bottom, content.bottom, 2f)
+        }
+        entering?.let { checkTravel("opening", it, requireNotNull(rows)) }
         sample("open", menu)
         frame("56-open-rest")
         rule.mainClock.autoAdvance = false
         try {
             back()
-            sampleFlight("57-close", 1..6)
-            if (animated) checkTravel("closing", bounds("page_popover"))
-            sampleFlight("57-close", 7..14)
+            sampleFlight("57-close", 1..8)
+            if (animated) checkTravel("closing", bounds("page_popover"), contents())
+            sampleFlight("57-close", 9..15)
         } finally { rule.mainClock.autoAdvance = true }
         closed()
         frame("57-close-rest")

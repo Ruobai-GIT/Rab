@@ -200,6 +200,10 @@ if [ -n "${UPGRADE_FROM_RUN_ID:-}" ]; then
     adb_cmd shell pm list packages -U dev.m0browser | tr -d '\r' | awk '$1=="package:dev.m0browser" {print $2}'
   }
   old_uid=$(package_uid)
+  package_version() {
+    adb_cmd shell dumpsys package dev.m0browser | awk -F'versionCode=' 'NF>1 && !seen {print int($2); seen=1}'
+  }
+  old_version=$(package_version)
   [[ "$old_uid" =~ ^uid:[0-9]+$ ]]
   printf 'source_run=%s\nbefore_sha256=%s\nafter_sha256=%s\nbefore_uid=%s\n' \
     "$UPGRADE_FROM_RUN_ID" "$old_hash" "$new_hash" "$old_uid" | tee test-results/upgrade.txt
@@ -221,6 +225,9 @@ if [ -n "${UPGRADE_FROM_RUN_ID:-}" ]; then
   new_uid=$(package_uid)
   [[ "$old_uid" == "$new_uid" ]]
   echo "after_uid=$new_uid" | tee -a test-results/upgrade.txt
+  new_version=$(package_version)
+  printf 'before_version_code=%s\nafter_version_code=%s\n' "$old_version" "$new_version" | tee -a test-results/upgrade.txt
+  [[ "$old_version" =~ ^[0-9]+$ && "$new_version" =~ ^[0-9]+$ && "$new_version" -gt "$old_version" ]]
   run_with_timeout 240 "$ADB_BIN" shell am instrument -w -e phase 2 "$runner" \
     2>&1 | tee test-results/upgrade-after.log
   grep -q 'OK (t04_phase2_verifyColdStartAfterKillProcess)' test-results/upgrade-after.log
@@ -428,6 +435,17 @@ else
   run_class "SafariUiTest"
   run_class "AppLinkTest"
   run_class "DownloadTest"
+fi
+run_class "WindowLinkTest"
+run_class "PageEdgeTest" -e captureMotion true
+if [ "$SUITE" = "full" ]; then
+  run_class "BrowserIdentityTest" -e captureMotion true
+  run_class "IdentityStartupTest#saveOnFirstLaunch"
+  run_class "IdentityStartupTest#restoreOnNextLaunch"
+  run_class "QrScannerTest" -e captureMotion true
+else
+  run_class "BrowserIdentityTest"
+  run_class "QrScannerTest"
 fi
 run_class "DownloadNotificationTest"
 run_class "ExternalViewIntentTest"
