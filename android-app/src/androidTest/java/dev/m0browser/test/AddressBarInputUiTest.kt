@@ -204,7 +204,10 @@ class AddressBarInputUiTest {
             assertTrue("server received HTTP navigation", requestReceived.await(15, TimeUnit.SECONDS))
             rule.onNodeWithTag("navigation_progress").assertIsDisplayed()
             rule.onNodeWithTag("connection_https_secure", useUnmergedTree = true).assertDoesNotExist()
-            rule.onNodeWithTag("page_menu").performClick()
+            // Go can dispatch HTTP before the IME has returned the floating bar to its final position.
+            rule.awaitAddressControl("page_menu")
+            rule.onNodeWithTag("page_menu").performTouchInput { click() }
+            rule.onNodeWithTag("page_popover").assertIsDisplayed()
             rule.onNodeWithTag("share").assertIsNotEnabled()
             rule.onNodeWithTag("save_reading").assertIsNotEnabled()
             rule.onNodeWithTag("save_bookmark").assertIsNotEnabled()

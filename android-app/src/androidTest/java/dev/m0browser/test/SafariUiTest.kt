@@ -1541,7 +1541,8 @@ class SafariUiTest {
         frame("44-edge-lifted") { image ->
             assertDocument(image, image.height / 4)
             assertDocument(image, image.height / 2)
-            for (x in listOf(image.width / 50, image.width * 49 / 50)) {
+            // Check both sides of the split as well as the outside margins.
+            for (x in listOf(image.width / 50, image.width * 48 / 100, image.width * 52 / 100, image.width * 49 / 50)) {
                 val row = image.getPixel(x, raised.toInt() - 6)
                 val edge = image.getPixel(x, image.height - 6)
                 assertTrue("row at $x: $row", Color.red(row) > 170 && Color.green(row) > 180 && Color.blue(row) > 140)

@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
@@ -112,10 +113,12 @@ internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsH
         // cause it to discard visible tiles. Keep the samples in GPU layers owned
         // by this draw cache, including on Android 10 and 11 without RenderEffect.
         val page = obtainGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
-        // A single stretched row turns clipped glyphs and radio buttons into
-        // vertical streaks. Halve both axes in steps so bilinear filtering mixes
-        // the whole bottom band, not just a few isolated pixels from the page.
+        // Average the full height of the band, but only a few dp horizontally.
+        // One physical column would repeat strokes of text. Reducing both axes
+        // all the way to one row would mix adjacent panels and the scroll thumb.
         val band = Integer.highestOneBit(minOf(44.dp.roundToPx(), size.height.roundToInt()).coerceAtLeast(1))
+        val columns = (size.width / 4.dp.toPx()).roundToInt().coerceAtLeast(1)
+        val guard = minOf(8.dp.roundToPx(), size.width.toInt() / 4).toFloat()
         val levels = List(band.countTrailingZeroBits().coerceAtLeast(1)) {
             obtainGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
         }
@@ -131,7 +134,7 @@ internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsH
                     val source = edge
                     val width = source.size.width
                     val rows = minOf(source.size.height, band)
-                    val target = IntSize(maxOf(1, width / 2), maxOf(1, rows / 2))
+                    val target = IntSize(maxOf(columns, width / 2), maxOf(1, rows / 2))
                     level.record(size = target) {
                         scale(size.width / width, size.height / rows, pivot = Offset.Zero) {
                             translate(top = (rows - source.size.height).toFloat()) { drawLayer(source) }
@@ -140,7 +143,20 @@ internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsH
                     edge = level
                 }
                 translate(top = size.height) {
-                    scale(size.width / edge.size.width, extra.toFloat(), pivot = Offset.Zero) { drawLayer(edge) }
+                    // Reflect a narrow strip at each end so a transient WebView scroll
+                    // thumb never paints a stripe below the page. Keep the interior
+                    // registered with the source, even on a split-color background.
+                    fun paintStrip() {
+                        scale(size.width / edge.size.width, extra.toFloat(), pivot = Offset.Zero) { drawLayer(edge) }
+                    }
+                    val right = size.width - guard
+                    clipRect(left = guard, right = right, bottom = extra.toFloat()) { paintStrip() }
+                    clipRect(right = guard, bottom = extra.toFloat()) {
+                        scale(-1f, 1f, pivot = Offset(guard, 0f)) { paintStrip() }
+                    }
+                    clipRect(left = right, bottom = extra.toFloat()) {
+                        scale(-1f, 1f, pivot = Offset(right, 0f)) { paintStrip() }
+                    }
                 }
             }
         }

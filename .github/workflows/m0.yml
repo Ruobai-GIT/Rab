@@ -206,7 +206,10 @@ jobs:
           disk-size: 4096M
           emulator-boot-timeout: 420
           # Isolate the newer WebView tests from the intermittent host exits seen with SwiftShader.
-          emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -gpu ${{ matrix.suite == 'api29' && 'swiftshader' || 'lavapipe' }} -accel on
+          emulator-options: >-
+            -no-window -no-audio -no-snapshot -no-boot-anim
+            -gpu ${{ matrix.suite == 'api29' && 'swiftshader' || 'lavapipe' }} -accel on
+            ${{ matrix.suite == 'full' && format('-camera-back imagefile:{0}/fixtures/qr-camera.png', github.workspace) || '' }}
           disable-animations: false
           script: bash ${{ github.workspace }}/scripts/run_emulator_suite.sh
         env:

@@ -443,6 +443,10 @@ if [ "$SUITE" = "full" ]; then
   run_class "IdentityStartupTest#saveOnFirstLaunch"
   run_class "IdentityStartupTest#restoreOnNextLaunch"
   run_class "QrScannerTest" -e captureMotion true
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    run_class "EmulatorCameraTest" -e cameraFixture true
+    adb_cmd shell pm revoke dev.m0browser android.permission.CAMERA
+  fi
 else
   run_class "BrowserIdentityTest"
   run_class "QrScannerTest"

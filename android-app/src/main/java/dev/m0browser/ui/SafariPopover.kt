@@ -246,11 +246,12 @@ internal fun PagePopover(
                 Box(Modifier.graphicsLayer {
                     alpha = SafariMotion.smooth((progress.value - .09f) / .24f)
                     if (progress.value < 1f) compositingStrategy = CompositingStrategy.Offscreen
-                }.revealEdge(reveal).then(reveal.window()).fillMaxWidth().testTag("page_menu_contents")
-                    .blockWhen(disabled).graphicsLayer {
+                }.revealEdge(reveal).then(reveal.window()).fillMaxWidth().testTag("page_menu_contents")) {
+                    Box(Modifier.fillMaxWidth().blockWhen(disabled).graphicsLayer {
                         if (scroll.maxValue > 0) compositingStrategy = CompositingStrategy.Offscreen
                     }.menuScrollEdges(scroll).testTag("page_menu_scroll").verticalScroll(scroll)) {
-                    PageMenu(state, model, { close(it) }, footerRaised, toggleFooter) { !closing && current() }
+                        PageMenu(state, model, { close(it) }, footerRaised, toggleFooter) { !closing && current() }
+                    }
                 }
             }
         }

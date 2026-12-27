@@ -102,6 +102,12 @@ class PageEdgeTest {
             val edge = contrast(y)
             assertTrue("$theme fixture must cut through glyphs (contrast=$source)", source > 60)
             assertTrue("$theme streaks at the navigation edge (contrast=$edge)", edge < 12)
+            // The panel starts at 14vw. Sample both sides close enough to catch a
+            // blurred boundary, and the outer ends where a scroll thumb may appear.
+            for (percent in listOf(2, 12, 16, 98)) {
+                val x = bitmap.width * percent / 100
+                assertEquals("$theme panel color at $percent%", bitmap.getPixel(x, bottom - 12), bitmap.getPixel(x, y))
+            }
             val side = bitmap.getPixel(bitmap.width / 25, y)
             assertTrue("missing colored side strip", Color.blue(side) - Color.red(side) > 70)
             val fill = Color.green(bitmap.getPixel(bitmap.width * 4 / 5, y))
