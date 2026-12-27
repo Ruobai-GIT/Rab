@@ -57,13 +57,29 @@ private val Night = darkColorScheme(
     error = Color(0xFFFF8984), errorContainer = Color(0xFF471E23), onErrorContainer = Color(0xFFFFB7B3),
 )
 
+private val WhiteStart = Day.copy(background = Color.White, surface = Color(0xFFF4F4F8))
+
+/** A white start page needs dark text even at night. Keep this palette scoped to
+ * its content, including the inert preview. Browser controls use the system theme. */
+@Composable
+internal fun StartPageTheme(wallpaper: String, content: @Composable () -> Unit) {
+    val colors = if (wallpaper == "white") WhiteStart else MaterialTheme.colorScheme
+    MaterialTheme(colorScheme = colors) {
+        CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
+    }
+}
+
 /** Separate translucent surfaces keep the page visible between the controls. */
 @Composable
-internal fun Modifier.glass(elevation: Dp = 4.dp, focus: Float = 0f): Modifier {
+internal fun Modifier.glass(elevation: Dp = 4.dp, focus: Float = 0f, bottom: Boolean = false): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .4f
-    val fill = if (dark) listOf(Color(0xE246464A), Color(0xE536363A))
-        else listOf(Color(0xF7FFFFFF), Color(0xEBF9FAFE))
+    val fill = when {
+        bottom && dark -> listOf(Color.Black.copy(.935f), Color.Black.copy(.98f))
+        bottom -> listOf(Color.White.copy(.985f), Color.White.copy(.945f))
+        dark -> listOf(Color(0xE246464A), Color(0xE536363A))
+        else -> listOf(Color(0xF7FFFFFF), Color(0xEBF9FAFE))
+    }
     val edge = if (dark) listOf(Color.White.copy(.21f), Color.White.copy(.035f), Color.White.copy(.10f))
         else listOf(Color.White, Color.White.copy(.45f), Color(0x22131827))
     val outline = if (focus > 0f) edge.map { androidx.compose.ui.graphics.lerp(it, colors.primary.copy(.54f), focus) } else edge
@@ -72,8 +88,8 @@ internal fun Modifier.glass(elevation: Dp = 4.dp, focus: Float = 0f): Modifier {
 }
 
 @Composable
-internal fun SafariSystemBars(privateMode: Boolean) {
-    val dark = privateMode || isSystemInDarkTheme()
+internal fun SafariSystemBars(privateMode: Boolean, whiteStart: Boolean) {
+    val dark = privateMode || (!whiteStart && isSystemInDarkTheme())
     val activity = LocalContext.current as Activity
     SideEffect {
         val insets = WindowCompat.getInsetsController(activity.window, activity.window.decorView)

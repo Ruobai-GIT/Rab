@@ -1,13 +1,6 @@
 package dev.m0browser.ui
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.net.Uri
-import android.speech.RecognizerIntent
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,7 +23,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -62,29 +54,6 @@ internal fun siteHost(url: String): String {
     return if (uri.port == -1) host else "$host:${uri.port}"
 }
 
-@Composable
-private fun VoiceSearch(onText: (String) -> Unit, onEdit: () -> Unit, modifier: Modifier) {
-    val context = LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-                ?.takeIf { it.isNotBlank() }?.let(onText)
-        }
-    }
-    fun keyboard() {
-        Toast.makeText(context, "语音服务不可用，请用键盘输入", Toast.LENGTH_SHORT).show()
-        onEdit()
-    }
-    GlyphButton(SafariIcons.Mic, "语音搜索", modifier.testTag("voice_search"), size = 21.dp) {
-        try {
-            launcher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
-        } catch (_: ActivityNotFoundException) { keyboard() }
-        catch (_: SecurityException) { keyboard() }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SafariAddressBar(
@@ -109,9 +78,12 @@ internal fun SafariAddressBar(
     compactProgress: State<Float>,
     controlsReady: Boolean,
     addressTarget: Modifier,
-) {
+) = SafariTheme(privateMode = false) {
     val tab = state.selectedTab
     val privateMode = tab?.mode == 1u
+    // Some IMEs hide their own microphone in URL fields. Use normal text mode for
+    // the alternate input path only, without changing URL entry on ordinary taps.
+    var dictationKeyboard by remember(tab?.tabId, tab?.navSeq) { mutableStateOf(false) }
     val url = tab?.confirmedUrl.orEmpty()
     val loading = tab?.loading == true
     val colors = MaterialTheme.colorScheme
@@ -149,7 +121,7 @@ internal fun SafariAddressBar(
                         scaleX = 1f - .34f * compression - .24f * editing
                         scaleY = scaleX
                         translationY = 9.dp.toPx() * compression
-                    }.glass().blockWhen(!controlsReady), contentAlignment = Alignment.Center) {
+                    }.glass(bottom = true).blockWhen(!controlsReady), contentAlignment = Alignment.Center) {
                         GlyphButton(SafariIcons.Back, "后退", Modifier.testTag("back"), canGoBack, 23.dp, onBack)
                     }
                 }
@@ -170,7 +142,7 @@ internal fun SafariAddressBar(
                         }
                     }
                     if (draft != null) {
-                        AddressEditor(draft, onDraft, onSubmit, editing, startHint)
+                        AddressEditor(draft, onDraft, onSubmit, editing, startHint, dictationKeyboard)
                     } else {
                         if (!startHint) {
                             if (visible > 0f) GlyphButton(SafariIcons.Page, "页面设置", slot.then(action).then(menuButton),
@@ -178,7 +150,10 @@ internal fun SafariAddressBar(
                             else Spacer(slot)
                         }
                         val tap = if (compact) Modifier else Modifier.blockWhen(!controlsReady).testTag("address_bar")
-                            .clickable(addressPress, indication = null, onClickLabel = "编辑地址", role = Role.Button, onClick = onEdit)
+                            .clickable(addressPress, indication = null, onClickLabel = "编辑地址", role = Role.Button) {
+                                dictationKeyboard = false
+                                onEdit()
+                            }
                         val label = Modifier.weight(1f).heightIn(min = height).then(tap)
                         if (startHint) StartSearchHint(editing, label)
                         else Row(label.graphicsLayer { alpha = 1f - editing }
@@ -208,7 +183,17 @@ internal fun SafariAddressBar(
                         if (visible > 0f && editing < ActionHandoff) {
                             downloadAction(Modifier.fillMaxSize().then(action)) {
                                 when {
-                                    start && !privateMode -> VoiceSearch(onVoice, onEdit, Modifier.fillMaxSize())
+                                    start && !privateMode -> key(tab?.tabId, tab?.navSeq) {
+                                        VoiceSearch(Modifier.fillMaxSize(), enabled = tab != null && draft == null &&
+                                            !state.showTabsPanel && state.panel == null && state.downloadOffer == null &&
+                                            state.appLink == null, onText = { text ->
+                                            dictationKeyboard = false
+                                            onVoice(text)
+                                        }, onKeyboard = {
+                                            dictationKeyboard = true
+                                            onEdit()
+                                        })
+                                    }
                                     start -> GlyphButton(SafariIcons.Plus, "新建无痕标签页", onClick = onNew)
                                     else -> GlyphButton(SafariIcons.Reload, "重新加载", Modifier.testTag("reload"),
                                         enabled = url.isNotEmpty() && !loading, size = 20.dp, onClick = onReload)
@@ -238,7 +223,7 @@ internal fun SafariAddressBar(
                         .combinedClickable(interactionSource = press, indication = null, role = Role.Button,
                             onLongClickLabel = if (cancel) null else "新建标签页", onLongClick = if (cancel) null else onNew,
                             onClick = { if (cancel) onDraft(null) else onTabs() }), contentAlignment = Alignment.Center) {
-                        Box(Modifier.matchParentSize().pressFeedback(press, .925f).glass())
+                        Box(Modifier.matchParentSize().pressFeedback(press, .925f).glass(bottom = true))
                         // Replace the symbol at its smallest point. The two outlines never overlap.
                         val close = editing >= .5f
                         Icon(if (close) SafariIcons.Close else SafariIcons.Tabs, null,
@@ -264,7 +249,7 @@ private fun AddressCapsule(
     // Keep the text and the full-size action targets stationary when the glass compresses.
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.matchParentSize().pressFeedback(press, if (compact) .962f else .976f)
-            .glass(4.dp - 1.5.dp * compression, editing).testTag("address_capsule"))
+            .glass(4.dp - 1.5.dp * compression, editing, bottom = true).testTag("address_capsule"))
         Row(Modifier.fillMaxWidth().heightIn(min = height).clip(CircleShape),
             verticalAlignment = Alignment.CenterVertically, content = content)
     }
@@ -306,6 +291,7 @@ private fun androidx.compose.foundation.layout.RowScope.AddressEditor(
     onSubmit: (String) -> Unit,
     editing: Float,
     startHint: Boolean,
+    dictationKeyboard: Boolean,
 ) {
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -322,7 +308,8 @@ private fun androidx.compose.foundation.layout.RowScope.AddressEditor(
             .testTag("address_bar").semantics { contentDescription = "地址栏" },
         singleLine = true,
         textStyle = TextStyle(fontSize = 17.sp, color = colors.onSurface, textDirection = TextDirection.Ltr),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Go),
+        keyboardOptions = KeyboardOptions(keyboardType = if (dictationKeyboard) KeyboardType.Text else KeyboardType.Uri,
+            autoCorrectEnabled = false, imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { onSubmit(draft.text) }),
         cursorBrush = SolidColor(colors.primary),
         decorationBox = { field ->

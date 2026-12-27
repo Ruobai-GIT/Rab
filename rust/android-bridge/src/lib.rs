@@ -525,6 +525,16 @@ impl BrowserBridge {
         Ok(Self::snapshot_locked(&inner))
     }
 
+    pub fn move_tab(&self, tab_id: String, target_id: String) -> Result<(), BridgeError> {
+        let mut inner = self.inner.lock().expect("bridge mutex poisoned");
+        let BridgeInner { core, storage, epoch } = &mut *inner;
+        let moved = core.move_tab(&tab_id, &target_id, |slots| {
+            storage.set_tab_positions(slots, *epoch)?
+                .then_some(()).ok_or(BridgeError::StorageWriteFailed)
+        })?;
+        moved.then_some(()).ok_or(BridgeError::InvalidInput)
+    }
+
     pub fn close_tab(&self, tab_id: String) -> Result<CloseTabResultDto, BridgeError> {
         let mut inner = self.inner.lock().expect("bridge mutex poisoned");
         let was_private = inner
@@ -946,6 +956,51 @@ mod tests {
         let restored = BrowserBridge::new(path).unwrap().snapshot();
         assert_eq!(restored.tabs.len(), 3);
         assert_eq!(restored.selected_tab_id.as_deref(), Some(foreground.as_str()));
+    }
+
+    #[test]
+    fn tab_moves_preserve_selection_interleaved_groups_and_restart_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tabs.db").to_string_lossy().into_owned();
+        let bridge = BrowserBridge::new(path.clone()).unwrap();
+        let open = |mode| bridge.open_tab(mode, true).unwrap().selected_tab_id.unwrap();
+        let a = open(0);
+        let p = open(1);
+        let b = open(0);
+        let q = open(1);
+        let c = open(0);
+        let binding = bridge.bind_view(a.clone()).unwrap();
+        let order = |snap: BrowserSnapshotDto| snap.tabs.into_iter().map(|t| t.tab_id).collect::<Vec<_>>();
+        assert_eq!(bridge.move_tab(a.clone(), p.clone()), Err(BridgeError::InvalidInput));
+        bridge.move_tab(a.clone(), c.clone()).unwrap();
+        assert_eq!(order(bridge.snapshot()), [b.clone(), p.clone(), c.clone(), q.clone(), a.clone()]);
+        bridge.move_tab(q.clone(), p.clone()).unwrap();
+        assert_eq!(order(bridge.snapshot()), [b.clone(), q, c.clone(), p, a.clone()]);
+        assert_eq!(bridge.snapshot().selected_tab_id.as_ref(), Some(&c));
+        assert_eq!(bridge.inner.lock().unwrap().core.bound_view_id(&a), Some(binding.view_id));
+        assert!(bridge.save_tab_snapshot_now(a.clone()).unwrap());
+        drop(bridge);
+
+        let restored = BrowserBridge::new(path).unwrap().snapshot();
+        assert_eq!(restored.selected_tab_id.as_ref(), Some(&c));
+        assert_eq!(order(restored), [b, c, a]);
+    }
+
+    #[test]
+    fn private_move_skips_storage_and_failed_normal_move_does_not_publish() {
+        let bridge = BrowserBridge::create_in_memory().unwrap();
+        let open = |mode| bridge.open_tab(mode, true).unwrap().selected_tab_id.unwrap();
+        let a = open(0);
+        let b = open(0);
+        let p = open(1);
+        let q = open(1);
+        bridge.inner.lock().unwrap().storage.inject_transaction_failure_once();
+        bridge.move_tab(p.clone(), q.clone()).unwrap();
+        assert_eq!(bridge.move_tab(b.clone(), a.clone()), Err(BridgeError::StorageWriteFailed));
+        let actual: Vec<_> = bridge.snapshot().tabs.into_iter().map(|t| t.tab_id).collect();
+        assert_eq!(actual, [a.clone(), b.clone(), q, p]);
+        bridge.close_tab(b.clone()).unwrap();
+        assert_eq!(bridge.move_tab(a, b), Err(BridgeError::InvalidInput));
     }
 
     #[test]

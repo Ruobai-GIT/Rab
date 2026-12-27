@@ -344,6 +344,26 @@ impl Storage {
         Ok(inserted > 0)
     }
 
+    /// Reordering updates positions only. A stale epoch or a closed tab cancels
+    /// the entire move, without re-inserting rows or touching page revisions.
+    pub fn set_tab_positions(&mut self, positions: &[(String, u64)], epoch: u64) -> Result<bool, StorageError> {
+        self.guard_transaction_injection()?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut statement = tx.prepare(
+                "UPDATE normal_tab SET position = ?1 WHERE id = ?2
+                   AND ?3 = (SELECT epoch FROM browser_meta WHERE singleton = 1)",
+            )?;
+            for (id, position) in positions {
+                if statement.execute(params![position, id, epoch])? != 1 {
+                    return Ok(false);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     pub fn set_tab_selected(&self, id: &str, selected: bool) -> Result<(), StorageError> {
         self.conn.execute(
             "UPDATE normal_tab SET selected = (id = ?1 AND ?2) WHERE id = ?1 OR (?2 AND selected <> 0)",

@@ -312,6 +312,48 @@ impl TabStateMachine {
         self.selected_tab_id.as_deref()
     }
 
+    /// Insert a tab at another tab's slot. Only the ordinals in this group rotate:
+    /// other groups, selection, navigation rounds and the view budget are untouched.
+    /// Publish the change only after all normal positions have committed together.
+    pub fn move_tab<E>(
+        &mut self,
+        tab_id: &str,
+        target_id: &str,
+        persist_normal: impl FnOnce(&[(TabId, u64)]) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        let (Some(source), Some(target)) = (self.get_tab(tab_id), self.get_tab(target_id)) else {
+            return Ok(false);
+        };
+        if source.mode != target.mode {
+            return Ok(false);
+        }
+        if tab_id == target_id {
+            return Ok(true);
+        }
+        let (from, to) = (source.ordinal, target.ordinal);
+        let range = from.min(to)..=from.max(to);
+        let mut slots: Vec<_> = self.tabs.values()
+            .map(|entry| &entry.snapshot)
+            .filter(|tab| tab.mode == source.mode && range.contains(&tab.ordinal))
+            .map(|tab| (tab.tab_id.clone(), tab.ordinal))
+            .collect();
+        slots.sort_unstable_by_key(|(_, ordinal)| *ordinal);
+        if from > to {
+            slots.reverse();
+        }
+        let mut next = to;
+        for (_, ordinal) in &mut slots {
+            std::mem::swap(ordinal, &mut next);
+        }
+        if source.mode == TabMode::Normal {
+            persist_normal(&slots)?;
+        }
+        for (id, ordinal) in slots {
+            self.tabs.get_mut(&id).expect("existing tab").snapshot.ordinal = ordinal;
+        }
+        Ok(true)
+    }
+
     pub fn get_tab(&self, tab_id: &str) -> Option<&TabSnapshot> {
         self.tabs.get(tab_id).map(|e| &e.snapshot)
     }

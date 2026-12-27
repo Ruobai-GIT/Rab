@@ -5,17 +5,16 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +45,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,10 +85,14 @@ internal fun SafariTabOverview(
     val privateGroup = session.privateGroup
     val favorites = if (privateGroup || !prefs.favorites) emptyList() else startFavorites(state, prefs)
     val scope = rememberCoroutineScope()
+    val reorder = remember(privateGroup) { TabReorder() }
     // Rotation can dispose the grid (and cancel its frame clock) during a confirmed close.
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { session.finishClose(model) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        reorder.release()
+        session.finishClose(model)
+    }
     val settled by remember(progress) { derivedStateOf { progress.value >= 1f } }
-    val canAct = { state.showTabsPanel && session.closingId == null && !session.motion.dragging }
+    val canAct = { state.showTabsPanel && session.closingId == null && !session.motion.dragging && reorder.held == null }
     val tabs = state.tabs.filter { it.mode == if (privateGroup) 1u else 0u }
         .filterNot { session.adding && it.isSelected }
     var confirmClose by remember { mutableStateOf(false) }
@@ -112,7 +119,11 @@ internal fun SafariTabOverview(
         if (canAct() && model.selectTab(id)) model.toggleTabsPanel(false)
     }
     BackHandler(enabled = state.showTabsPanel) {
-        if (session.motion.dragging) session.motion.finish() else dismiss()
+        when {
+            reorder.held != null -> reorder.release()
+            session.motion.dragging -> session.motion.finish()
+            else -> dismiss()
+        }
     }
     // Discard the previous group immediately. Only the incoming grid moves.
     var previousGroup by remember { mutableStateOf(privateGroup) }
@@ -122,7 +133,8 @@ internal fun SafariTabOverview(
         previousGroup = privateGroup
         if (reveal.value < 1f) reveal.animateTo(1f, tween(SafariMotion.chromeMs, easing = SafariMotion.settle))
     }
-    SideEffect { session.canSpread = !revealing && !confirmClose }
+    val canSpread = !revealing && !confirmClose && reorder.held == null && reorder.menuId == null
+    SideEffect { session.canSpread = canSpread }
     SafariTheme(privateGroup) {
         val colors = MaterialTheme.colorScheme
         Column(Modifier.fillMaxSize().background(colors.background).testTag("tab_overview")
@@ -165,17 +177,34 @@ internal fun SafariTabOverview(
                     // A portrait-shaped tile can be taller than an entire landscape grid.
                     val cardRatio = if (maxWidth > maxHeight * 1.5f) 1.22f else .77f
                     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = selected - selected % columns)
+                    val cards = reorder.preview(tabs)
                     // Freeze the source grid on a plus-button exit, even when adding to an empty group.
                     LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
-                        modifier = Modifier.fillMaxSize().testTag("tab_grid").onGloballyPositioned {
-                            session.gridBounds = Rect(it.positionInRoot(), it.size.toSize())
-                        },
-                        contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(15.dp),
+                        modifier = Modifier.fillMaxSize().testTag("tab_grid")
+                            .reorderTabs(reorder, grid, tabs.map { it.tabId }, session, model,
+                                state.showTabsPanel && settled && !revealing && session.closingId == null)
+                            .onGloballyPositioned { session.gridBounds = Rect(it.positionInRoot(), it.size.toSize()) },
+                        contentPadding = PaddingValues(tabGridInset), horizontalArrangement = Arrangement.spacedBy(15.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                        items(tabs, key = { it.tabId }) { tab ->
-                            TabCard(tab, model, prefs, sections, photo, favorites, session, scope, progress, cardRatio,
-                                Modifier.animateItem(fadeOutSpec = null,
-                                    placementSpec = spring(dampingRatio = .91f, stiffness = 410f)),
+                        itemsIndexed(cards, key = { _, tab -> tab.tabId }) { index, tab ->
+                            val lifted = (reorder.held ?: reorder.landing)?.takeIf { it.id == tab.tabId }
+                            val placement = if (lifted != null) Modifier.liftedTab(lifted)
+                                else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null,
+                                    placementSpec = spring(dampingRatio = .91f, stiffness = 410f))
+                            TabCard(tab, model, prefs, sections, photo, favorites, session, scope, progress, cardRatio, reorder,
+                                placement.semantics {
+                                    if (canAct()) {
+                                        onLongClick("标签页选项") { reorder.menuId = tab.tabId; true }
+                                        customActions = buildList {
+                                            cards.getOrNull(index - 1)?.let { previous ->
+                                                add(CustomAccessibilityAction("前移标签页") { model.moveTab(tab.tabId, previous.tabId) })
+                                            }
+                                            cards.getOrNull(index + 1)?.let { next ->
+                                                add(CustomAccessibilityAction("后移标签页") { model.moveTab(tab.tabId, next.tabId) })
+                                            }
+                                        }
+                                    }
+                                },
                                 onSelect = { select(tab.tabId) }, onNew = { newTab(privateGroup) })
                         }
                     }
@@ -185,21 +214,23 @@ internal fun SafariTabOverview(
                 Text(if (state.pendingCleanupCount > 0) state.privateStatusLabel else state.statusMessage.orEmpty(),
                     Modifier.padding(horizontal = 18.dp), fontSize = 13.sp, color = colors.onSurfaceVariant)
             }
-            Row(Modifier.widthIn(max = 580.dp).fillMaxWidth().graphicsLayer {
-                translationY = 34.dp.toPx() * (1f - progress.value)
-            }.padding(horizontal = 16.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
-                    GlyphButton(SafariIcons.Plus, if (privateGroup) "新建无痕标签页" else "新建标签页",
-                        Modifier.glass().testTag("overview_add"), enabled = !privateGroup || state.privateSupported, size = 26.dp) { newTab() }
-                }
-                SegmentPicker(listOf("普通 (" + state.tabs.count { it.mode == 0u } + ")", "无痕"),
-                    if (privateGroup) 1 else 0, Modifier.weight(1f).glass(3.dp)) { if (canAct()) session.privateGroup = it == 1 }
-                CompositionLocalProvider(LocalContentColor provides Color.White) {
-                    GlyphButton(SafariIcons.Check, "完成", Modifier.background(Color(0xFF1671E8), CircleShape)
-                        .testTag("tabs_done"), size = 25.dp) {
-                        if (tabs.isEmpty() || tabs.any { it.isSelected }) dismiss()
-                        else select(tabs.last().tabId)
+            SafariTheme(privateMode = false) {
+                Row(Modifier.widthIn(max = 580.dp).fillMaxWidth().graphicsLayer {
+                    translationY = 34.dp.toPx() * (1f - progress.value)
+                }.padding(horizontal = 16.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                        GlyphButton(SafariIcons.Plus, if (privateGroup) "新建无痕标签页" else "新建标签页",
+                            Modifier.glass(bottom = true).testTag("overview_add"), enabled = !privateGroup || state.privateSupported, size = 26.dp) { newTab() }
+                    }
+                    SegmentPicker(listOf("普通 (" + state.tabs.count { it.mode == 0u } + ")", "无痕"),
+                        if (privateGroup) 1 else 0, Modifier.weight(1f).glass(3.dp, bottom = true)) { if (canAct()) session.privateGroup = it == 1 }
+                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                        GlyphButton(SafariIcons.Check, "完成", Modifier.background(Color(0xFF1671E8), CircleShape)
+                            .testTag("tabs_done"), size = 25.dp) {
+                            if (tabs.isEmpty() || tabs.any { it.isSelected }) dismiss()
+                            else select(tabs.last().tabId)
+                        }
                     }
                 }
             }
@@ -247,12 +278,12 @@ private class CardSwipe {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabCard(
     tab: TabInfoDto, model: BrowserViewModel, prefs: StartPreferences, sections: StartSections,
     photo: ImageBitmap?, favorites: List<Site>,
-    session: OverviewSession, scope: CoroutineScope, progress: State<Float>, cardRatio: Float, modifier: Modifier,
+    session: OverviewSession, scope: CoroutineScope, progress: State<Float>, cardRatio: Float, reorder: TabReorder,
+    modifier: Modifier,
     onSelect: () -> Unit, onNew: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -260,13 +291,17 @@ private fun TabCard(
     val privateMode = tab.mode == 1u
     val url = tab.confirmedUrl
     val name = sections.title(tab)
-    var menu by remember { mutableStateOf(false) }
     val swipe = remember { CardSwipe() }
     val press = remember { MutableInteractionSource() }
-    val enabled = session.closingId == null
-    DisposableEffect(session, tab.tabId) { onDispose { session.tiles.remove(tab.tabId) } }
+    val enabled = session.closingId == null && reorder.held == null
+    DisposableEffect(session, tab.tabId) {
+        onDispose {
+            session.tiles.remove(tab.tabId)
+            if (reorder.menuId == tab.tabId) reorder.menuId = null
+        }
+    }
     fun dismiss(direction: Float) {
-        if (session.closingId != null || !model.uiState.value.showTabsPanel || progress.value < 1f) return
+        if (session.closingId != null || reorder.held != null || !model.uiState.value.showTabsPanel || progress.value < 1f) return
         session.closingId = tab.tabId
         swipe.rebound?.cancel()
         // The overview owns a committed close so grid recycling cannot cancel it halfway.
@@ -305,8 +340,7 @@ private fun TabCard(
                 tracker.addPosition(change.uptimeMillis, change.position)
                 swipe.x = (swipe.x + dx).coerceIn(-swipe.width, swipe.width)
             }
-        }.combinedClickable(interactionSource = press, indication = null, enabled = enabled, onClick = onSelect,
-            role = Role.Button, onLongClickLabel = "标签页选项", onLongClick = { menu = true })
+        }.clickable(interactionSource = press, indication = null, enabled = enabled, onClick = onSelect, role = Role.Button)
         .testTag("tab_card_" + tab.tabId)) {
         Column(Modifier.fillMaxWidth().aspectRatio(cardRatio).graphicsLayer {
             val amount = (abs(swipe.x) / swipe.width).coerceIn(0f, 1f)
@@ -339,10 +373,10 @@ private fun TabCard(
                 CardPreview(tab, model, prefs, photo, favorites, sections[tab])
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        DropdownMenu(expanded = reorder.menuId == tab.tabId, onDismissRequest = { reorder.menuId = null }) {
             DropdownMenuItem(text = { Text(if (privateMode) "新建独立无痕会话" else "新建标签页") },
-                onClick = { menu = false; onNew() })
-            DropdownMenuItem(text = { Text("关闭标签页", color = colors.error) }, onClick = { menu = false; dismiss(0f) })
+                onClick = { reorder.menuId = null; onNew() })
+            DropdownMenuItem(text = { Text("关闭标签页", color = colors.error) }, onClick = { reorder.menuId = null; dismiss(0f) })
         }
     }
 }
@@ -367,7 +401,9 @@ private fun CardPreview(
         privateMode -> Icon(SafariIcons.Private, null, Modifier.size(44.dp), tint = colors.onSurfaceVariant)
         else -> {
             StartBackground(prefs.wallpaper, photo, Modifier.fillMaxSize())
-            StartPagePreview(prefs, favorites, section, Modifier.testTag("start_preview_" + tab.tabId))
+            StartPageTheme(prefs.wallpaper) {
+                StartPagePreview(prefs, favorites, section, Modifier.testTag("start_preview_" + tab.tabId))
+            }
         }
     }
 }

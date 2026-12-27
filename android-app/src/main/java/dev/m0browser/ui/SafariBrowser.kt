@@ -185,7 +185,8 @@ internal fun SafariBrowser(
     val previewing = session?.privateGroup == true && state.showTabsPanel
     val wallpaper = rememberWallpaper(prefs.wallpaper, (start && !privateMode) ||
         (session != null && !session.privateGroup && state.tabs.any { it.mode == 0u && it.confirmedUrl.isEmpty() }))
-    SafariSystemBars(if (state.showTabsPanel) previewing else privateMode || scannerOpen)
+    SafariSystemBars(if (state.showTabsPanel) previewing else privateMode || scannerOpen,
+        whiteStart = start && !privateMode && !state.showTabsPanel && prefs.wallpaper == "white")
     SafariTheme(privateMode) {
         val colors = MaterialTheme.colorScheme
         val canGesture = draft == null && !chrome.isRunning && !chrome.currentState &&
@@ -256,8 +257,10 @@ internal fun SafariBrowser(
                                             sections.track(tab)
                                             startLists.removeState("initial")
                                         }
-                                        SafariStartPage(state, model, prefs, section, scrub, onSelect = ::selectSection) {
-                                            model.showPanel(BrowserPanel.Start)
+                                        StartPageTheme(prefs.wallpaper) {
+                                            SafariStartPage(state, model, prefs, section, scrub, onSelect = ::selectSection) {
+                                                model.showPanel(BrowserPanel.Start)
+                                            }
                                         }
                                     }
                                 }
@@ -308,7 +311,9 @@ internal fun SafariBrowser(
                                 },
                                 menuButton = Modifier.testTag("page_menu").onGloballyPositioned {
                                     if (controlsReady) menuBounds.value = it.boundsInRoot()
-                                }.focusRequester(menuFocus).onFocusChanged { buttonFocused = it.isFocused },
+                                }.focusRequester(menuFocus).onFocusChanged { buttonFocused = it.isFocused }
+                                    // PagePopover takes over this glyph at precisely the same bounds.
+                                    .graphicsLayer { alpha = if (pageMenuOpen && !menuBounds.value.isEmpty) 0f else 1f },
                                 onReload = model::reload,
                                 downloadAction = { modifier, fallback -> key(tab?.tabId) { DownloadShortcut(state, model, modifier, fallback) } },
                                 onNew = { model.openNewTab(privateMode) }, onTabs = { model.toggleTabsPanel(true) },

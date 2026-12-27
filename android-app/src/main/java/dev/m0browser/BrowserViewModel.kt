@@ -371,6 +371,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         return state.selectedTab?.tabId == tabId && (state.paused || h.getViewInstance(tabId) != null)
     }
 
+    fun moveTab(tabId: String, targetId: String): Boolean {
+        val current = host ?: return false
+        if (!uiState.value.showTabsPanel) return false
+        return try {
+            current.moveTab(tabId, targetId)
+            true
+        } catch (_: BridgeException) {
+            hostListener.onStateChanged(current.currentSnapshot(), "标签页顺序未保存，请重试")
+            false
+        }
+    }
+
     fun closeTab(tabId: String) {
         val current = host ?: return
         try {

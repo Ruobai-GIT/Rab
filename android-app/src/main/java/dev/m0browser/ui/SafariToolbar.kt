@@ -12,7 +12,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -165,113 +164,111 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
         HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             thickness = .6.dp, color = colors.onSurface.copy(.15f))
     }
-    Column(Modifier.fillMaxWidth().padding(9.dp)) {
-        PageActions(state, model, afterDismiss)
-        MenuDivider()
-        if (url.isNotBlank()) {
-            // Keep the port and domain suffix visible even at larger accessibility scales.
-            Text(siteHost(url), fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = 0.sp,
-                fontWeight = FontWeight.SemiBold, style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                    .fillMaxWidth().testTag("menu_site_name"))
-            Text(state.pageError ?: when {
-                state.paused -> "页面已暂停"
-                tab?.loading == true -> "正在加载…"
-                NavigationSecurityPolicy.isHttp(url) -> "HTTP 明文连接（不安全）"
-                state.showSecureConnection -> "HTTPS 加密连接"
-                else -> ""
-            }, color = if (NavigationSecurityPolicy.isHttp(url) || state.pageError != null) colors.error else colors.onSurfaceVariant,
-                fontSize = 14.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp))
-            if (view != null) {
-                var zoom by remember(view) { mutableIntStateOf(view.settings.textZoom) }
-                fun setZoom(value: Int) {
-                    if (!canAct() || model.selectedView()?.webView !== view) return
-                    zoom = value.coerceIn(50, 200)
-                    view.settings.textZoom = zoom
+    PageActions(state, model, afterDismiss)
+    MenuDivider()
+    if (url.isNotBlank()) {
+        // Keep the port and domain suffix visible even at larger accessibility scales.
+        Text(siteHost(url), fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = 0.sp,
+            fontWeight = FontWeight.SemiBold, style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                .fillMaxWidth().testTag("menu_site_name"))
+        Text(state.pageError ?: when {
+            state.paused -> "页面已暂停"
+            tab?.loading == true -> "正在加载…"
+            NavigationSecurityPolicy.isHttp(url) -> "HTTP 明文连接（不安全）"
+            state.showSecureConnection -> "HTTPS 加密连接"
+            else -> ""
+        }, color = if (NavigationSecurityPolicy.isHttp(url) || state.pageError != null) colors.error else colors.onSurfaceVariant,
+            fontSize = 14.sp, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp))
+        if (view != null) {
+            var zoom by remember(view) { mutableIntStateOf(view.settings.textZoom) }
+            fun setZoom(value: Int) {
+                if (!canAct() || model.selectedView()?.webView !== view) return
+                zoom = value.coerceIn(50, 200)
+                view.settings.textZoom = zoom
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                GlyphButton(SafariIcons.Minus, "缩小文字", enabled = zoom > 50) {
+                    setZoom(zoom - 10)
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    GlyphButton(SafariIcons.Minus, "缩小文字", enabled = zoom > 50) {
-                        setZoom(zoom - 10)
-                    }
-                    TextButton(onClick = { setZoom(100) }) { Text("文字大小  $zoom%") }
-                    GlyphButton(SafariIcons.Plus, "放大文字", enabled = zoom < 200) {
-                        setZoom(zoom + 10)
-                    }
+                TextButton(onClick = { setZoom(100) }) { Text("文字大小  $zoom%") }
+                GlyphButton(SafariIcons.Plus, "放大文字", enabled = zoom < 200) {
+                    setZoom(zoom + 10)
                 }
             }
-            MenuDivider()
-            if (view != null && state.activePage != null) {
-                SheetAction(if (footerRaised) "恢复网页位置" else "显示网页底部", SafariIcons.Page,
-                    Modifier.testTag("toggle_page_bottom")) { afterDismiss(toggleFooter) }
-            }
-            if (!privateMode && state.activePage != null) {
-                var stay by remember(url) { mutableStateOf(model.keepLinksOnWeb(url)) }
-                SheetAction(if (stay) "已禁止此网站打开 App" else "打开 App 前询问",
-                    if (stay) SafariIcons.Lock else SafariIcons.OpenApp, Modifier.testTag("site_app_links")) {
-                    if (canAct()) {
-                        stay = !stay
-                        model.setKeepLinksOnWeb(url, stay)
-                    }
-                }
-            }
-            if (!privateMode && state.pageError == null) {
-                val saved = state.readingList.any { it.url == url }
-                SheetAction(if (saved) "从阅读列表移除" else "加入阅读列表", SafariIcons.Reading,
-                    Modifier.testTag("save_reading"), enabled = state.activePage != null) {
-                    afterDismiss {
-                        if (model.uiState.value.activePage?.confirmedUrl == url) {
-                            if (saved) model.removeFromReading(url) else model.saveForReading(url)
-                        }
-                    }
-                }
-                SheetAction(if (bookmark == null) "添加到收藏夹" else "已在收藏夹中",
-                    if (bookmark == null) SafariIcons.Bookmark else SafariIcons.Check,
-                    Modifier.testTag("save_bookmark"), enabled = state.activePage != null && bookmark == null) {
-                    afterDismiss {
-                        if (model.uiState.value.activePage?.confirmedUrl == url) model.saveBookmark()
-                    }
-                }
-            }
-        } else if (!privateMode) {
-            SheetAction("编辑起始页", SafariIcons.Sliders, Modifier.testTag("menu_edit_start")) {
-                afterDismiss { model.showPanel(BrowserPanel.Start) }
-            }
-        }
-        SheetAction("扫一扫", SafariIcons.Scan, Modifier.testTag("scan_qr")) {
-            afterDismiss { model.showPanel(BrowserPanel.Scanner) }
-        }
-        SheetAction("下载项目", SafariIcons.Download, Modifier.testTag("menu_downloads")) {
-            afterDismiss { model.openDownloads() }
         }
         MenuDivider()
-        var desktop by remember(state.identity) { mutableStateOf(state.identity.desktop) }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).testTag("desktop_mode")
-            .toggleable(desktop, role = Role.Switch) { enable ->
-                if (!canAct()) return@toggleable
-                desktop = enable
-                afterDismiss { model.setBrowserIdentity(state.identity.copy(desktop = enable)) }
-            }.heightIn(min = 50.dp).padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(SafariIcons.Desktop, null, Modifier.size(21.dp), colors.onSurface)
-            Text("电脑模式", Modifier.weight(1f), fontSize = 16.sp, color = colors.onSurface)
-            Switch(checked = desktop, onCheckedChange = null)
+        if (view != null && state.activePage != null) {
+            SheetAction(if (footerRaised) "恢复网页位置" else "显示网页底部", SafariIcons.Page,
+                Modifier.testTag("toggle_page_bottom")) { afterDismiss(toggleFooter) }
         }
-        SheetAction("浏览器标识", SafariIcons.Identity, Modifier.testTag("browser_identity"),
-            detail = state.identity.effectiveLabel) {
-            afterDismiss { model.showPanel(BrowserPanel.Identity) }
-        }
-        MenuDivider()
-        SheetAction("新建标签页", SafariIcons.Plus, Modifier.testTag("new_normal_button")) {
-            afterDismiss { model.openNewTab(false) }
-        }
-        SheetAction("新建无痕标签页", SafariIcons.Private, Modifier.testTag("new_private_button")) {
-            afterDismiss { model.openNewTab(true) }
-        }
-        if (privateMode) {
-            SheetAction("新建独立无痕会话", SafariIcons.Lock, Modifier.testTag("new_private_group")) {
-                afterDismiss { model.openNewTab(true, newSessionGroup = true) }
+        if (!privateMode && state.activePage != null) {
+            var stay by remember(url) { mutableStateOf(model.keepLinksOnWeb(url)) }
+            SheetAction(if (stay) "已禁止此网站打开 App" else "打开 App 前询问",
+                if (stay) SafariIcons.Lock else SafariIcons.OpenApp, Modifier.testTag("site_app_links")) {
+                if (canAct()) {
+                    stay = !stay
+                    model.setKeepLinksOnWeb(url, stay)
+                }
             }
+        }
+        if (!privateMode && state.pageError == null) {
+            val saved = state.readingList.any { it.url == url }
+            SheetAction(if (saved) "从阅读列表移除" else "加入阅读列表", SafariIcons.Reading,
+                Modifier.testTag("save_reading"), enabled = state.activePage != null) {
+                afterDismiss {
+                    if (model.uiState.value.activePage?.confirmedUrl == url) {
+                        if (saved) model.removeFromReading(url) else model.saveForReading(url)
+                    }
+                }
+            }
+            SheetAction(if (bookmark == null) "添加到收藏夹" else "已在收藏夹中",
+                if (bookmark == null) SafariIcons.Bookmark else SafariIcons.Check,
+                Modifier.testTag("save_bookmark"), enabled = state.activePage != null && bookmark == null) {
+                afterDismiss {
+                    if (model.uiState.value.activePage?.confirmedUrl == url) model.saveBookmark()
+                }
+            }
+        }
+    } else if (!privateMode) {
+        SheetAction("编辑起始页", SafariIcons.Sliders, Modifier.testTag("menu_edit_start")) {
+            afterDismiss { model.showPanel(BrowserPanel.Start) }
+        }
+    }
+    SheetAction("扫一扫", SafariIcons.Scan, Modifier.testTag("scan_qr")) {
+        afterDismiss { model.showPanel(BrowserPanel.Scanner) }
+    }
+    SheetAction("下载项目", SafariIcons.Download, Modifier.testTag("menu_downloads")) {
+        afterDismiss { model.openDownloads() }
+    }
+    MenuDivider()
+    var desktop by remember(state.identity) { mutableStateOf(state.identity.desktop) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).testTag("desktop_mode")
+        .toggleable(desktop, role = Role.Switch) { enable ->
+            if (!canAct()) return@toggleable
+            desktop = enable
+            afterDismiss { model.setBrowserIdentity(state.identity.copy(desktop = enable)) }
+        }.heightIn(min = 50.dp).padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(SafariIcons.Desktop, null, Modifier.size(21.dp), colors.onSurface)
+        Text("电脑模式", Modifier.weight(1f), fontSize = 16.sp, color = colors.onSurface)
+        Switch(checked = desktop, onCheckedChange = null)
+    }
+    SheetAction("浏览器标识", SafariIcons.Identity, Modifier.testTag("browser_identity"),
+        detail = state.identity.effectiveLabel) {
+        afterDismiss { model.showPanel(BrowserPanel.Identity) }
+    }
+    MenuDivider()
+    SheetAction("新建标签页", SafariIcons.Plus, Modifier.testTag("new_normal_button")) {
+        afterDismiss { model.openNewTab(false) }
+    }
+    SheetAction("新建无痕标签页", SafariIcons.Private, Modifier.testTag("new_private_button")) {
+        afterDismiss { model.openNewTab(true) }
+    }
+    if (privateMode) {
+        SheetAction("新建独立无痕会话", SafariIcons.Lock, Modifier.testTag("new_private_group")) {
+            afterDismiss { model.openNewTab(true, newSessionGroup = true) }
         }
     }
 }

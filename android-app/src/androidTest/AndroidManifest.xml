@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application android:label="链接测试">
+    <!-- Android checks RECORD_AUDIO on the recognition provider too. The API 35
+         fixture emits a fixed result only, never opens a microphone or sends audio. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <application android:label="链接测试" android:testOnly="true">
+        <service android:name="dev.m0browser.test.FixtureRecognitionService" android:enabled="false"
+            android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
         <!-- A real second APK receives opted-in links. This is never part of the release app. -->
         <activity android:name="dev.m0browser.test.LinkReceiverActivity" android:exported="true"
             android:excludeFromRecents="true" android:noHistory="true">

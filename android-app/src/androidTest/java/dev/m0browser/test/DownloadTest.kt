@@ -1,16 +1,23 @@
 package dev.m0browser.test
 
+import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +29,7 @@ import dev.m0browser.browser.download.DownloadItem
 import dev.m0browser.browser.download.DownloadRequest
 import dev.m0browser.browser.download.DownloadState
 import dev.m0browser.browser.download.DownloadState.*
+import dev.m0browser.browser.download.MAX_THREADS
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -344,6 +352,81 @@ class DownloadTest {
         M0TestSupport.waitUntil("explicitly confirmed attachment") { manager.items.value.any { it.id !in before } }
         val id = manager.items.value.single { it.id !in before }.id.also(created::add)
         complete(id, 3)
+    }
+
+    @Test
+    fun numericThreadEditorValidatesDefaultsAndKeepsTheOfferOverrideLocal() {
+        val previous = manager.threads.value
+        fun edit() {
+            rule.awaitAddressControl("download_count")
+            click("download_count")
+            rule.onNodeWithTag("download_thread_input").assertIsDisplayed().assertIsFocused()
+        }
+        val input = rule.onNodeWithTag("download_thread_input")
+        val confirm = rule.onNodeWithTag("download_thread_confirm")
+        val count = rule.onNodeWithTag("download_count")
+        try {
+            click("page_menu")
+            click("menu_downloads")
+            click("download_settings")
+            edit()
+            input.performTextInput("7")
+            click("download_thread_cancel")
+            count.assertTextEquals(previous.toString())
+            assertEquals(previous, manager.threads.value)
+
+            edit()
+            input.performTextClearance()
+            confirm.assertIsNotEnabled()
+            for (invalid in listOf("0", "2.5", (MAX_THREADS + 1).toString())) {
+                input.performTextInput(invalid)
+                confirm.assertIsNotEnabled()
+                input.performImeAction()
+                input.assertIsDisplayed()
+                assertEquals(previous, manager.threads.value)
+                if (invalid == (MAX_THREADS + 1).toString()) capture("download_thread_editor", "07-thread-error")
+                input.performTextClearance()
+            }
+            input.performTextInput(MAX_THREADS.toString())
+            confirm.assertIsEnabled()
+            capture("download_thread_editor", "06-thread-editor")
+            click("download_thread_confirm")
+            count.assertTextEquals(MAX_THREADS.toString())
+            rule.onNodeWithTag("download_plus").assertIsNotEnabled()
+            assertEquals(MAX_THREADS, manager.threads.value)
+            val prefs = ctx.getSharedPreferences("downloads", Context.MODE_PRIVATE)
+            assertEquals(MAX_THREADS, prefs.getInt("threads", -1))
+            click("download_done")
+
+            val before = manager.items.value.map { it.id }.toSet()
+            val tab = main { host.openTab(0, true) }.also(tabs::add)
+            main { host.submitAddressInput(tab, origin.url("thread-count.bin")) }
+            rule.waitUntil(15_000L) { rule.onAllNodesWithTag("download_prompt").fetchSemanticsNodes().size == 1 }
+            count.assertTextEquals(MAX_THREADS.toString())
+            edit()
+            // The current text starts selected so a single keystroke replaces both digits.
+            input.performTextInput("1")
+            input.performImeAction()
+            count.assertTextEquals("1")
+            rule.onNodeWithTag("download_minus").assertIsNotEnabled()
+            click("download_plus")
+            count.assertTextEquals("2")
+            edit()
+            input.performTextInput("6")
+            input.performImeAction()
+            count.assertTextEquals("6")
+            assertEquals(0, origin.probes.get())
+            assertEquals(before, manager.items.value.map { it.id }.toSet())
+            rule.awaitAddressControl("download_confirm")
+            click("download_confirm")
+            M0TestSupport.waitUntil("explicitly confirmed six-thread download") { manager.items.value.any { it.id !in before } }
+            val id = manager.items.value.single { it.id !in before }.id.also(created::add)
+            assertEquals(6, complete(id, 6).threads)
+            assertEquals(MAX_THREADS, manager.threads.value)
+            assertEquals(MAX_THREADS, prefs.getInt("threads", -1))
+        } finally {
+            main { manager.setThreads(previous) }
+        }
     }
 
     @Test

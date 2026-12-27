@@ -18,6 +18,8 @@ import android.view.WindowManager
 import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -1181,7 +1183,7 @@ class SafariUiTest {
                 entering = bounds("page_popover")
                 rows = contents()
             }
-            sampleFlight("56-open", 6..21)
+            sampleFlight("56-open", 6..23)
         } finally { rule.mainClock.autoAdvance = true }
         val menu = bounds("page_popover")
         rule.onNodeWithTag("menu_edit_start").assertIsDisplayed()
@@ -1205,7 +1207,9 @@ class SafariUiTest {
             assertEquals("rows should stay fixed horizontally", menu.left, content.left, 2f)
             assertEquals("text must always have its full width", menu.width, content.width, 2f)
             assertEquals("row layout must not shrink", menu.height, content.height, 2f)
-            assertEquals("reveal must be anchored on the lower edge", moving.bottom, content.bottom, 2f)
+            assertEquals("rows stay above the address field throughout", menu.bottom, content.bottom, 2f)
+            assertTrue("text must not travel with the moving glass", content.bottom < button.top)
+            assertEquals("the source becomes the close target", button, bounds("page_menu_return"))
         }
         entering?.let { checkTravel("opening", it, requireNotNull(rows)) }
         sample("open", menu)
@@ -1215,10 +1219,14 @@ class SafariUiTest {
             back()
             sampleFlight("57-close", 1..8)
             if (animated) checkTravel("closing", bounds("page_popover"), contents())
-            sampleFlight("57-close", 9..15)
+            sampleFlight("57-close", 9..16)
         } finally { rule.mainClock.autoAdvance = true }
         closed()
         frame("57-close-rest")
+        click("page_menu")
+        assertEquals(button, bounds("page_menu_return"))
+        rule.onNodeWithTag("page_menu_return").performTouchInput { tap() }
+        closed()
         // The outside tap lands exactly over a real button. It must only dismiss.
         rule.onRoot().performTouchInput { tap(button.center) }
         rule.onNodeWithTag("page_popover").assertIsDisplayed()
@@ -1269,6 +1277,84 @@ class SafariUiTest {
         rule.onNodeWithTag("address_bar").assertIsFocused()
         click("cancel_edit")
         if (captureMotion) File(reports, "menu-geometry.csv").writeText(samples.joinToString("\n"))
+    }
+
+    private fun checkBottomControls(image: Bitmap, bar: Rect, dark: Boolean) {
+        // Above the label, away from both the outline and the buttons.
+        val y = (bar.top + bar.height * .14f).toInt()
+        val pixels = (-3..3).map { image.getPixel(bar.center.x.toInt() + it, y) }
+        val range = if (dark) 0..22 else 237..255
+        assertTrue("dark=$dark bar=$bar pixels=$pixels", pixels.all {
+            Color.red(it) in range && Color.green(it) in range && Color.blue(it) in range
+        })
+    }
+
+    private fun backgroundChoices(dark: Boolean) {
+        rule.onNodeWithText("山湖").assertDoesNotExist()
+        rule.onNodeWithText("纯色").assertDoesNotExist()
+        rule.onNodeWithTag("background_system").performScrollTo().assertIsSelected()
+        rule.onNodeWithTag("background_white").assertIsNotSelected()
+        rule.onNodeWithTag("background_photo").assertIsEnabled().assertIsNotSelected()
+        if (captureMotion) {
+            val sample = rule.onNodeWithTag("background_options", useUnmergedTree = true)
+                .performScrollTo().captureToImage().asAndroidBitmap()
+            val theme = if (dark) "night" else "day"
+            try {
+                File(reports, "background-$theme.png").outputStream().use {
+                    check(sample.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally { sample.recycle() }
+        }
+    }
+
+    @Test
+    fun startBackgroundMigratesLegacyChoicesKeepsPhotosAndPersistsWhite() {
+        val prefs = M0TestSupport.context().getSharedPreferences("start_page", android.content.Context.MODE_PRIVATE)
+        val original = prefs.getString("wallpaper", null)
+        fun recreate() {
+            rule.activityRule.scenario.recreate()
+            M0TestSupport.waitUntil("start page after a background change") {
+                rule.activity.isRealBridgeReadyForTest() && host.currentSnapshot().selectedTabId == tabId
+            }
+            rule.awaitAddressControl("page_menu")
+        }
+        fun done() {
+            rule.onNodeWithText("完成").performClick()
+            rule.waitForIdle()
+        }
+        try {
+            for (value in listOf("lake", "plain")) {
+                prefs.edit().putString("wallpaper", value).apply()
+                recreate()
+                pageAction("menu_edit_start")
+                backgroundChoices(false)
+                done()
+            }
+            // An inaccessible photo should fall back visually without losing the
+            // user's selection or silently switching the setting on next launch.
+            val photo = "content://dev.m0browser.test.unavailable/wallpaper"
+            prefs.edit().putString("wallpaper", photo).apply()
+            recreate()
+            pageAction("menu_edit_start")
+            rule.onNodeWithTag("background_photo").performScrollTo().assertIsSelected()
+            assertEquals(photo, prefs.getString("wallpaper", null))
+            click("background_white")
+            rule.onNodeWithTag("background_white").assertIsSelected()
+            done()
+            recreate()
+            val bar = rule.onNodeWithTag("address_capsule", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
+            frame("66-white-day") { image ->
+                assertEquals(Color.WHITE, image.getPixel(image.width / 55, image.height * 2 / 3))
+                checkBottomControls(image, bar, dark = false)
+            }
+            pageAction("menu_edit_start")
+            rule.onNodeWithTag("background_white").performScrollTo().assertIsSelected()
+            click("background_system")
+            assertEquals("system", prefs.getString("wallpaper", null))
+            done()
+        } finally {
+            prefs.edit().putString("wallpaper", original).apply()
+        }
     }
 
     @Test
@@ -1818,7 +1904,7 @@ class SafariUiTest {
             val resting = bounds("address_capsule")
             val windowHeight = M0TestSupport.runOnMainSyncReturn { rule.activity.window.decorView.height }
             val density = rule.activity.resources.displayMetrics.density
-            frame("29-dark-start")
+            frame("29-dark-start") { checkBottomControls(it, resting, dark = true) }
             click("page_menu")
             rule.onNodeWithTag("menu_edit_start").assertIsDisplayed()
             frame("59-dark-menu")
@@ -1834,21 +1920,27 @@ class SafariUiTest {
                 frame("35-dark-" + tag)
             }
             pageAction("menu_edit_start")
-            rule.onNodeWithText("山湖").performScrollTo().performClick()
+            backgroundChoices(true)
+            click("background_white")
             rule.onNodeWithText("完成").performClick()
             rule.waitForIdle()
             try {
                 frame("46-dark-wallpaper") { image ->
-                    val water = image.getPixel(image.width / 50, image.height - 6)
-                    assertTrue("wallpaper masked at bottom: $water", Color.blue(water) - Color.red(water) >= 20)
+                    assertEquals(Color.WHITE, image.getPixel(image.width / 55, image.height * 2 / 3))
+                    checkBottomControls(image, resting, dark = true)
                 }
+                click("tabs_button")
+                frame("66-white-tabs-night")
+                click("tabs_done")
+                rule.awaitAddressControl("page_menu")
                 click("page_menu")
                 frame("59-dark-glass")
                 rule.onNodeWithTag("page_popover").performSemanticsAction(SemanticsActions.Dismiss)
                 rule.waitForIdle()
             } finally {
                 pageAction("menu_edit_start")
-                rule.onNodeWithText("纯色").performScrollTo().performClick()
+                rule.onNodeWithTag("background_white").performScrollTo().assertIsSelected()
+                click("background_system")
                 rule.onNodeWithText("完成").performClick()
                 rule.waitForIdle()
             }
@@ -1992,7 +2084,7 @@ class SafariUiTest {
         assertTrue(rule.onAllNodesWithTag("favorite_tile").fetchSemanticsNodes().first().boundsInRoot.top < firstLine)
         assertEquals(top, bounds("start_sections"))
         assertEquals(bar, bounds("address_capsule"))
-        frame("23-scrolled")
+        frame("23-scrolled") { checkBottomControls(it, bar, dark = false) }
         val address = bounds("address_bar")
         val menu = bounds("page_menu")
         val voice = bounds("voice_search")

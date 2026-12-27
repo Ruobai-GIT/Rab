@@ -269,6 +269,12 @@ class BrowserHost(
         emitState()
     }
 
+    fun moveTab(tabId: String, targetId: String) {
+        ensureMainThread()
+        bridge.moveTab(tabId, targetId)
+        emitState()
+    }
+
     fun closeTab(tabId: String) {
         ensureMainThread()
         val before = bridge.snapshot()

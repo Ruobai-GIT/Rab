@@ -21,19 +21,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,23 +122,72 @@ internal fun DownloadShortcut(state: BrowserUiState, model: BrowserViewModel, mo
 }
 
 @Composable
-private fun Threads(count: Int, change: (Int) -> Unit) {
+private fun Threads(count: Int, title: String, change: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    var editing by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("并发线程", Modifier.weight(1f), fontSize = 16.sp)
         CompositionLocalProvider(LocalContentColor provides colors.primary) {
             GlyphButton(SafariIcons.Minus, "减少线程", Modifier.testTag("download_minus"), count > 1, 18.dp) { change(count - 1) }
-            AnimatedContent(count, transitionSpec = {
-                val sign = if (targetState > initialState) 1 else -1
-                (slideInVertically(tween(180, easing = SafariMotion.settle)) { sign * it / 2 } + fadeIn(tween(110))) togetherWith
-                    (slideOutVertically(tween(100)) { -sign * it / 2 } + fadeOut(tween(85)))
-            }, label = "threads") {
-                Text("$it", Modifier.width(32.dp).testTag("download_count"), color = colors.onSurface,
-                    textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            Box(Modifier.testTag("download_count").safariTap("输入线程数") { editing = true }
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.Center) {
+                AnimatedContent(count, modifier = Modifier.background(colors.primary.copy(.09f), RoundedCornerShape(10.dp))
+                    .padding(vertical = 5.dp), transitionSpec = {
+                    val sign = if (targetState > initialState) 1 else -1
+                    (slideInVertically(tween(180, easing = SafariMotion.settle)) { sign * it / 2 } + fadeIn(tween(110))) togetherWith
+                        (slideOutVertically(tween(100)) { -sign * it / 2 } + fadeOut(tween(85)))
+                }, label = "threads") {
+                    Text("$it", Modifier.widthIn(min = 44.dp), color = colors.primary,
+                        textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                }
             }
             GlyphButton(SafariIcons.Plus, "增加线程", Modifier.testTag("download_plus"), count < MAX_THREADS, 18.dp) { change(count + 1) }
         }
     }
+    if (editing) ThreadCountEditor(count, title, onDismiss = { editing = false }) {
+        editing = false
+        change(it)
+    }
+}
+
+@Composable
+private fun ThreadCountEditor(count: Int, title: String, onDismiss: () -> Unit, onConfirm: (Int) -> Unit) {
+    var draft by remember {
+        val initial = count.toString()
+        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
+    }
+    // IMEs and paste can still supply non-numeric text. Only commit a valid, explicit choice.
+    fun number() = draft.text.takeIf { it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it in 1..MAX_THREADS }
+    fun submit() { number()?.let(onConfirm) }
+    val valid = number() != null
+    AlertDialog(onDismissRequest = onDismiss, modifier = Modifier.testTag("download_thread_editor"),
+        title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 20.sp) },
+        text = {
+            val focus = remember { FocusRequester() }
+            val keyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(Unit) {
+                focus.requestFocus()
+                keyboard?.show()
+            }
+            OutlinedTextField(value = draft, onValueChange = { draft = it },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("download_thread_input")
+                    .semantics { contentDescription = "线程数" },
+                singleLine = true, shape = RoundedCornerShape(14.dp),
+                textStyle = MaterialTheme.typography.titleLarge.copy(textAlign = TextAlign.Center),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done,
+                    autoCorrectEnabled = false),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                isError = !valid && draft.text.isNotEmpty(),
+                supportingText = { Text("请输入 1 到 $MAX_THREADS 之间的整数") })
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("download_thread_cancel")) { Text("取消") }
+        },
+        confirmButton = {
+            TextButton(onClick = ::submit, enabled = valid, modifier = Modifier.testTag("download_thread_confirm")) {
+                Text("确定", fontWeight = FontWeight.SemiBold)
+            }
+        })
 }
 
 @Composable
@@ -183,7 +241,7 @@ internal fun DownloadPrompt(offer: DownloadOffer, model: BrowserViewModel) {
                 fontSize = 14.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             if (request.insecure) Text("HTTP 明文连接，请确认来源可信", fontSize = 14.sp, color = colors.error)
             Surface(Modifier.padding(top = 16.dp), shape = RoundedCornerShape(17.dp), color = colors.surface) {
-                Threads(count ?: preferred) { count = it }
+                Threads(count ?: preferred, "本次下载的并发线程") { count = it }
             }
             Text(if (request.session != null) "关闭本次无痕会话会取消未完成的下载。已保存的文件仍会留在系统下载目录。"
                 else "将保存到系统下载目录。服务器不支持分段时会自动使用单线程。",
@@ -224,7 +282,7 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             if (settings && !privateMode) item(key = "settings") {
                 Column(Modifier.animateItem().background(colors.surface, RoundedCornerShape(18.dp)).padding(vertical = 4.dp)) {
-                    Threads(preferred, manager::setThreads)
+                    Threads(preferred, "默认并发线程", manager::setThreads)
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     Text("适用于新下载。小文件或不支持分段的网站会自动减少线程。",
                         Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = colors.onSurfaceVariant, fontSize = 14.sp)

@@ -46,6 +46,22 @@ fn t05_revision_epoch_and_closed_tab_guards() {
 }
 
 #[test]
+fn reordering_never_partially_commits_or_resurrects_deleted_rows() {
+    let mut storage = Storage::in_memory().unwrap();
+    let epoch = storage.current_epoch().unwrap();
+    storage.insert_tab("a", 1, 3, Some("https://example.org/"), "A", epoch).unwrap();
+    storage.insert_tab("b", 2, 7, None, "B", epoch).unwrap();
+    storage.set_tab_selected("a", true).unwrap();
+    let original = storage.list_normal_tabs().unwrap();
+    let positions = [("a".to_string(), 2), ("b".to_string(), 1)];
+    assert!(!storage.set_tab_positions(&positions, epoch + 1).unwrap());
+    assert_eq!(storage.list_normal_tabs().unwrap(), original);
+    storage.delete_tab("b").unwrap();
+    assert!(!storage.set_tab_positions(&positions, epoch).unwrap());
+    assert_eq!(storage.list_normal_tabs().unwrap(), &original[..1]);
+}
+
+#[test]
 fn t07_nav_id_dedup_and_url_safety_in_storage() {
     let mut storage = Storage::in_memory().unwrap();
     let epoch = storage.current_epoch().unwrap();

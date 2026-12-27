@@ -1,0 +1,112 @@
+package dev.m0browser.test
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Instrumentation
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.lifecycle.Lifecycle
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.m0browser.MainActivity
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** API 35 emulator only. Exercise the system permission controller, service binding and result delivery. */
+@RunWith(AndroidJUnit4::class)
+class EmulatorVoiceTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val host get() = rule.activity.hostForTest()
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private val context get() = M0TestSupport.context()
+    private fun <T> main(block: () -> T) = M0TestSupport.runOnMainSyncReturn(block)
+
+    @Test fun missingActivityFallsBackToSystemServiceAfterPermissionRetry() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("voiceFixture") == "true")
+        M0TestSupport.waitUntil("browser ready", 30_000) {
+            main { rule.activity.isRealBridgeReadyForTest() && rule.activity.hasWindowFocus() }
+        }
+        assertTrue(SpeechRecognizer.isRecognitionAvailable(context))
+        assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
+        val tab = main { host.openTab(0, true) }
+        val ui = instrumentation.uiAutomation
+        val previous = requireNotNull(ui.serviceInfo)
+        // No speech activity is available on the affected devices. Only intercept
+        // that activity, leaving Android's real speech and permission services alone.
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent?): Instrumentation.ActivityResult? {
+                if (intent?.action == RecognizerIntent.ACTION_RECOGNIZE_SPEECH) throw ActivityNotFoundException()
+                return super.onStartActivity(intent)
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            ui.serviceInfo = requireNotNull(ui.serviceInfo).apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
+            fun permission(action: String, granted: Boolean) {
+                M0TestSupport.waitUntil("microphone permission $action", 15_000L) {
+                    val dialog = ui.rootInActiveWindow ?: return@waitUntil false
+                    val pkg = dialog.packageName?.toString()
+                    if (pkg != "com.android.permissioncontroller" && pkg != "com.google.android.permissioncontroller") {
+                        return@waitUntil false
+                    }
+                    dialog.findAccessibilityNodeInfosByViewId("$pkg:id/permission_" + action + "_button").any {
+                        it.isVisibleToUser && it.isEnabled && it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    }
+                }
+                M0TestSupport.waitUntil("browser resumed after $action", 15_000L) {
+                    ui.rootInActiveWindow?.packageName?.toString() == context.packageName && main {
+                        rule.activity.lifecycle.currentState == Lifecycle.State.RESUMED &&
+                            if (granted) context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            else rule.activity.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                rule.waitForIdle()
+            }
+            rule.awaitAddressControl("voice_search")
+            rule.onNodeWithTag("voice_search").performTouchInput { click() }
+            permission("deny", false)
+            rule.onNodeWithTag("voice_keyboard").assertIsDisplayed()
+            rule.onNodeWithTag("voice_action").assertTextEquals("重试").performClick()
+            permission("allow_foreground_only", true)
+            rule.waitUntil(20_000L) { rule.onAllNodesWithTag("address_go").fetchSemanticsNodes().size == 1 }
+            rule.awaitAddressControl("address_go")
+            rule.onNodeWithTag("address_bar").assertIsFocused().assertTextEquals("春天的西湖")
+            val snapshot = main { host.currentSnapshot() }
+            assertEquals(tab, snapshot.selectedTabId)
+            assertTrue(snapshot.tabs.single { it.tabId == tab }.let { it.confirmedUrl.isEmpty() && !it.loading })
+            val reports = File(context.getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
+            val image = rule.onNodeWithTag("floating_bar").captureToImage().asAndroidBitmap()
+            try {
+                File(reports, "voice-draft.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally { image.recycle() }
+            instrumentation.sendStatus(0, Bundle().apply {
+                putString("voiceResult", "denied=true retry=true SpeechRecognizer=true synthetic=true editable=true sameTab=true")
+            })
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            ui.serviceInfo = previous
+            main { host.closeTab(tab) }
+        }
+    }
+}

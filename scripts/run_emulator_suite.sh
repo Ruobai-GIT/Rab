@@ -436,6 +436,13 @@ run_class "StorageAndRulesTest"
 
 # End-to-end address bar UI input test (simulated IME typing + Go button).
 run_class "AddressBarInputUiTest"
+run_class "VoiceSearchTest"
+if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
+  source "$ROOT_DIR/scripts/run_voice_fixture.sh"
+  run_class "TabReorderTest" -e captureMotion true
+else
+  run_class "TabReorderTest"
+fi
 # Android 12+ requires a user-approved domain before resolving a web link to a non-browser.
 # The test package alone owns this reserved example domain on an ephemeral emulator.
 if [[ "${GITHUB_ACTIONS:-}" == true && "$(tr -d '\r' < test-results/sdk.txt)" -ge 31 ]]; then
