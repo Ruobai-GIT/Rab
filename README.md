@@ -14,15 +14,18 @@ Rab 是一款面向 Android 10 及以上系统的浏览器。滑动底部地址�
 
 ## 下载安装
 
-这份说明对应 [`feat/safari-ui`](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)。要体验这里的功能，请使用本分支的构建。
+从 [GitHub Releases](https://github.com/Ruobai-GIT/Rab/releases) 打开所需版本，在 **Assets** 里下载以 `-release.apk` 结尾的 Rab 安装包，无需解压。发布页提供文件的 SHA-256 和对应源码。支持 Android 10 及以上系统，处理器架构为 `arm64-v8a` 或 `x86_64`。
 
-1. 登录 GitHub，进入 [Rab 构建记录](https://github.com/Ruobai-GIT/Rab/actions/workflows/m0.yml?query=branch%3Afeat%2Fsafari-ui+is%3Asuccess)，核对分支和提交，选择已通过验收且产物尚未过期的运行。
-2. 在 **Artifacts** 中下载 `m0-apks` 并解压。只安装 **`android-app-release.apk`**。名称含 `androidTest` 的包供自动化测试使用。
-3. 已安装同签名旧版时，选择覆盖更新。若系统提示签名冲突或版本过低，请保留原应用和数据，先核对版本与签名。
+**保留已有数据**　包名沿用 `dev.m0browser`。同签名旧版可直接覆盖更新。若系统提示签名冲突或版本过低，请保留原应用及数据，先核对版本与签名。
 
-包名沿用 `dev.m0browser`，支持 `arm64-v8a` 和 `x86_64`。每次新的构建运行使用编号 `N` 生成版本 `0.2.N` 和版本代码 `20000 + N`。复用 APK 或重跑同一次工作流会保留原编号。
+开发版本来自 [`feat/safari-ui`](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)。每次新构建使用 GitHub Actions 运行编号 `N` 生成版本 `0.2.N` 和版本代码 `20000 + N`。复用 APK 或重跑同一次工作流会保留原编号。通过验收的版本会单独发布到 Releases。
 
-[Releases](https://github.com/Ruobai-GIT/Rab/releases) 中的固定预览渠道 `m0-preview` 仅在推送到 `main` 且构建、测试和签名校验通过后更新。分支构建不会发布到该渠道。
+<details>
+<summary>从 GitHub Actions 获取尚未发布的测试包</summary>
+
+登录 GitHub，进入 [Rab 构建记录](https://github.com/Ruobai-GIT/Rab/actions/workflows/m0.yml?query=branch%3Afeat%2Fsafari-ui+is%3Asuccess)，选择已通过验收且产物尚未过期的运行。在 **Artifacts** 中下载 `m0-apks` 并解压，仅安装 `android-app-release.apk`。名称含 `androidTest` 的包供自动化测试使用。
+
+</details>
 
 ## 浏览与手势
 
@@ -75,7 +78,7 @@ Rab 是一款面向 Android 10 及以上系统的浏览器。滑动底部地址�
 
 [复测工作流](.github/workflows/emulator-rerun.yml) 使用 `source_run_id` 指定已构建的 APK，关闭系统动画后再跑三组验收。提供 `upgrade_from_run_id` 时，API 35 会在空模拟器安装旧版、写入测试数据并覆盖更新，检查 UID、普通 Cookie 和无痕隔离。**测试脚本会清除测试数据和终止进程，只用于可重置的模拟器。**
 
-Android 16 的 `emu64xa16k` 镜像搭配 WebView `133.0.6943.137` 时，ART 指标线程曾在渲染进程中崩溃。验收脚本只在符合条件的 GitHub 模拟器中读取实际生效的采样配置，临时暂停应用侧 ART 指标采样，验收后恢复原值并记入 `art-metrics.txt`。即使界面断言通过，日志若仍有同类崩溃，验收也会失败。应用本身不修改系统属性。模拟器使用 `x86_64`，不能替代 ARM64 真机、厂商语音服务和相机实测。
+Android 16 的 `emu64xa16k` 镜像搭配 WebView `133.0.6943.137` 时，ART 指标线程曾在渲染进程中崩溃。验收脚本只在匹配的 GitHub 模拟器中临时暂停配置同步和应用侧 ART 指标采样，逐组核对配置源和生效值，结束时恢复原设置并记录到 `art-metrics.txt`。即使界面断言通过，只要检测到采样值变化、恢复失败或渲染进程崩溃信号，验收仍会失败。应用本身不修改系统属性。模拟器使用 `x86_64`，不能替代 ARM64 真机、厂商语音服务和相机实测。
 
 ## 项目结构
 

@@ -80,7 +80,24 @@ restore_keyboard() {
 # crash in KernelSupportsUffd when ART samples a process for telemetry. ART
 # reloads flags at fork, preferring DeviceConfig over the dalvik.vm property.
 # Keep the sandbox and test assertions intact and restore the exact prior value.
-unset art_property previous_art_mods
+unset art_property previous_art_mods previous_art_sync previous_art_source
+art_config() {
+  adb_cmd shell su 0 device_config "$@" | tr -d '\r'
+}
+
+# DeviceConfig updates the native property asynchronously. A one-off setprop
+# can otherwise be overwritten by the first post-boot configuration sync.
+wait_for_art_property() {
+  local value
+  for _ in {1..20}; do
+    value=$(adb_cmd shell getprop "$art_property" | tr -d '\r') || return 1
+    [[ "$value" == "$1" ]] && return 0
+    sleep 0.25
+  done
+  echo "Expected $art_property='$1', got '$value'" >&2
+  return 1
+}
+
 configure_art_metrics() {
   local info=test-results/instrument-BridgeReleaseTest.log
   [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k && "$serial" =~ ^emulator-[0-9]+$ &&
@@ -90,30 +107,81 @@ configure_art_metrics() {
   grep -Fq '"device": "emu64xa16k"' "$info" || return 0
   grep -Fq '"webViewPackage": "com.google.android.webview 133.0.6943.137"' "$info" || return 0
   [[ "$(adb_cmd shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]] || return 0
-  local prop=persist.device_config.runtime_native.metrics.reporting-mods original
+  local prop=persist.device_config.runtime_native.metrics.reporting-mods original source sync override
   original=$(adb_cmd shell getprop "$prop" | tr -d '\r')
-  if [[ -z "$original" ]]; then
+  source=$(art_config get runtime_native metrics.reporting-mods)
+  if [[ -z "$original" && "$source" == null ]]; then
     prop=dalvik.vm.metrics.reporting-mods
     original=$(adb_cmd shell getprop "$prop" | tr -d '\r')
   fi
-  printf 'property=%s\nbefore=%s\n' "$prop" "$original" > test-results/art-metrics.txt
-  # Only the image's 2-in-100 default (explicit or implicit) is eligible.
+  printf 'property=%s\nbefore=%s\nsource_before=%s\n' "$prop" "$original" "$source" > test-results/art-metrics.txt
+  # Leave non-default rates and existing local overrides alone.
   [[ -z "$original" || "$original" == 2 ]] || return 0
+  [[ "$source" == null || ( "$source" == 2 && "$original" == 2 ) ]] || return 0
+  override=$(art_config get device_config_overrides runtime_native:metrics.reporting-mods)
+  [[ "$override" == null ]] || return 0
+  sync=$(art_config get_sync_disabled_for_tests)
+  printf 'sync_before=%s\n' "$sync" >> test-results/art-metrics.txt
+  case "$sync" in
+    none)
+      previous_art_sync=$sync
+      art_config set_sync_disabled_for_tests until_reboot
+      [[ "$(art_config get_sync_disabled_for_tests)" == until_reboot ]] ;;
+    persistent|until_reboot) ;;
+    *) echo "Unexpected DeviceConfig sync mode: $sync" >&2; return 1 ;;
+  esac
+  # Refuse to overwrite a setting that changed while pausing sync.
+  [[ "$(art_config get runtime_native metrics.reporting-mods)" == "$source" ]]
+  [[ "$(adb_cmd shell getprop "$prop" | tr -d '\r')" == "$original" ]]
   art_property=$prop
   previous_art_mods=$original
-  adb_cmd shell su 0 setprop "$prop" 0
-  [[ "$(adb_cmd shell getprop "$prop" | tr -d '\r')" == 0 ]]
+  if [[ "$source" == 2 ]]; then
+    previous_art_source=$source
+    art_config put runtime_native metrics.reporting-mods 0
+    [[ "$(art_config get runtime_native metrics.reporting-mods)" == 0 ]]
+  else
+    # Do not create a persistent DeviceConfig entry when none existed.
+    adb_cmd shell su 0 setprop "$art_property" 0
+  fi
+  wait_for_art_property 0
   echo 'active=0' | tee -a test-results/art-metrics.txt
 }
 
-restore_art_metrics() {
+check_art_metrics() {
   [[ -n "${art_property:-}" ]] || return 0
-  local restored
-  adb_cmd shell "su 0 setprop $art_property '$previous_art_mods'" || return 1
-  restored=$(adb_cmd shell getprop "$art_property" | tr -d '\r') || return 1
-  echo "restored=$restored" >> test-results/art-metrics.txt
-  [[ "$restored" == "$previous_art_mods" ]] || return 1
-  unset art_property previous_art_mods
+  local value source expected=null
+  [[ ! -v previous_art_source ]] || expected=0
+  value=$(adb_cmd shell getprop "$art_property" | tr -d '\r') || return 1
+  source=$(art_config get runtime_native metrics.reporting-mods) || return 1
+  printf 'check=%s property=%s source=%s\n' "$1" "$value" "$source" >> test-results/art-metrics.txt
+  [[ "$value" == 0 && "$source" == "$expected" ]]
+}
+
+restore_art_metrics() {
+  local failed=0 restored
+  if [[ -v previous_art_source ]]; then
+    art_config put runtime_native metrics.reporting-mods "$previous_art_source" || failed=1
+    restored=$(art_config get runtime_native metrics.reporting-mods) || failed=1
+    echo "source_restored=$restored" >> test-results/art-metrics.txt
+    [[ "$restored" == "$previous_art_source" ]] || failed=1
+  elif [[ -n "${art_property:-}" ]]; then
+    adb_cmd shell "su 0 setprop $art_property '$previous_art_mods'" || failed=1
+  fi
+  if [[ -n "${art_property:-}" ]]; then
+    wait_for_art_property "$previous_art_mods" || failed=1
+    restored=$(adb_cmd shell getprop "$art_property" | tr -d '\r') || failed=1
+    echo "restored=$restored" >> test-results/art-metrics.txt
+    [[ "$restored" == "$previous_art_mods" ]] || failed=1
+  fi
+  # Always restore sync, including after a partial setup or restoration failure.
+  if [[ -v previous_art_sync ]]; then
+    art_config set_sync_disabled_for_tests "$previous_art_sync" || failed=1
+    restored=$(art_config get_sync_disabled_for_tests) || failed=1
+    echo "sync_restored=$restored" >> test-results/art-metrics.txt
+    [[ "$restored" == "$previous_art_sync" ]] || failed=1
+  fi
+  [[ $failed == 0 ]] || return 1
+  unset art_property previous_art_mods previous_art_sync previous_art_source
 }
 
 collect_reports() {
@@ -327,6 +395,7 @@ run_class() {
   shift
   local log="test-results/instrument-${cls//[^A-Za-z0-9_.]/_}.log"
   echo "=== Running $cls $* ==="
+  check_art_metrics "$cls" || record_failure "ART sampling changed before $cls"
   check_launcher_focus "$cls"
   adb_cmd logcat -c || true
   # Keep the last test name and crash messages on the host even when the emulator exits.
@@ -359,26 +428,6 @@ run_class() {
   elif [[ "$cls" == StorageAndNetworkBoundaryTest ]]; then
     grep -q '"t03_extended_report"' "$log" && grep -q '"a14_network_report"' "$log" ||
       record_failure "missing storage or network report in $cls"
-  fi
-}
-
-run_method() {
-  local fq="$1"
-  local log="test-results/instrument-${fq//[^A-Za-z0-9_.]/_}.log"
-  echo "=== Running $fq ==="
-  adb_cmd logcat -c || true
-  set +e
-  run_with_timeout 900 "$ADB_BIN" shell am instrument -w -e class "$BASE.$fq" "$PKG" 2>&1 | tee "$log"
-  local rc=${PIPESTATUS[0]}
-  set -e
-  if [ "$rc" -ne 0 ] || ! grep -q "OK (" "$log"; then
-    echo "FAILED method $fq (exit=$rc)"
-    require_device_after_failure "$fq"
-    save_failure_context "$fq"
-    run_with_timeout 20 "$ADB_BIN" logcat -d -t 600 AndroidRuntime:E ActivityManager:E libc:F DEBUG:F '*:S' | tee -a "$log" || true
-    record_failure "method $fq (exit=$rc)"
-    adb_cmd shell am force-stop dev.m0browser || true
-    sleep 2
   fi
 }
 
@@ -524,10 +573,10 @@ run_class "DownloadNotificationTest"
 run_class "ExternalViewIntentTest"
 
 if [ "$SUITE" = "api29" ]; then
-  run_method "PrivateIsolationTest#t03_normal_privateA_sameRound_privateB_isolationMatrix"
+  run_class "PrivateIsolationTest#t03_normal_privateA_sameRound_privateB_isolationMatrix"
   run_class "PrivateLifecycleTest"
 elif [ "$SUITE" = "ps16k" ] || [ "$SUITE" = "arm64_smoke" ]; then
-  run_method "PrivateIsolationTest#t03_normal_privateA_sameRound_privateB_isolationMatrix"
+  run_class "PrivateIsolationTest#t03_normal_privateA_sameRound_privateB_isolationMatrix"
   run_class "PrivateLifecycleTest"
 else
   run_class "PrivateIsolationTest"
@@ -561,16 +610,14 @@ fi
 # A test can finish before Chromium reports a renderer exit. Inspect every
 # class trace even if the device already had its own non-default setting.
 if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k ]]; then
-  if [[ -n "${art_property:-}" ]]; then
-    [[ "$(adb_cmd shell getprop "$art_property" | tr -d '\r')" == 0 ]] || record_failure "ART sampling changed during the suite"
-  fi
+  check_art_metrics final || record_failure "ART sampling changed during the suite"
   restore_art_metrics || record_failure "unable to restore ART sampling"
   for trace in test-results/instrument-*-runner.txt; do
     if [[ ! -s "$trace" ]]; then
       record_failure "missing instrumentation trace: $trace"
-    elif grep -Fq 'art::KernelSupportsUffd()' "$trace"; then
-      echo "::error::ART metrics crash in $trace"
-      record_failure "ART metrics crash in $trace"
+    elif grep -Fq -e 'art::KernelSupportsUffd()' -e '**CRASHING**:seccomp-bpf failure' "$trace"; then
+      echo "::error::WebView renderer crash in $trace"
+      record_failure "WebView renderer crash in $trace"
     fi
   done
 fi

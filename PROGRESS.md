@@ -7,6 +7,7 @@
 - 语音输入支持系统和设备端识别，服务不可用时回到键盘。相机和麦克风仅按浏览器功能申请，网页媒体权限另行处理。内置下载器支持 [1–16 路并发和断点续传](README.md#内置下载器)，仍不支持登录态、POST 或指定文档提供方下载。
 - [构建 70](https://github.com/Ruobai-GIT/Rab/actions/runs/52231309045) 和 [复测 31](https://github.com/Ruobai-GIT/Rab/actions/runs/52235351277) 在 Android 16 的不同界面测试中记录到 WebView 133 渲染进程的 ART 指标线程异常。本轮将采样处理限定在对应的 GitHub 镜像中，去掉按用例重试，保留界面断言。
 - [构建 71](https://github.com/Ruobai-GIT/Rab/actions/runs/52269643368) 通过常规矩阵，但日志仍记录了后台指标线程崩溃。镜像为采样率提供了优先级更高的预设值。脚本现按实际优先级读回和恢复采样设置，并将残留的同类崩溃计为失败。[关闭动画复测](https://github.com/Ruobai-GIT/Rab/actions/runs/52271227605) 中，Android 10 的地址栏重新聚焦与初始缩放未通过。测试现先确认键盘收起后控件的位置稳定、网页可绘制并能缩放，再执行原操作和断言。验收结果以[分支工作流](https://github.com/Ruobai-GIT/Rab/actions?query=branch%3Afeat%2Fsafari-ui)为准。
+- [构建 72](https://github.com/Ruobai-GIT/Rab/actions/runs/52278673109) 和 [复测 33](https://github.com/Ruobai-GIT/Rab/actions/runs/52280289806) 的 Android 10、15 均通过，但 Android 16 运行期间采样值发生变化，两轮共有 6 次 WebView 沙箱崩溃信号，其中 4 次保留完整 ART 堆栈。针对这款临时模拟器，验收脚本会暂停批量同步，对已有的采样配置从源头修改并验证属性映射，结束时恢复原配置与同步模式。无痕隔离单项也使用相同的日志采集和断言。安装说明已加入 [Releases](https://github.com/Ruobai-GIT/Rab/releases) 入口。
 
 ## 2026-12-24 · M0 历史基线
 
