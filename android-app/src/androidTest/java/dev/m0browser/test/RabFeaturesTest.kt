@@ -67,8 +67,18 @@ class RabFeaturesTest {
         tabs.add(tab)
         M0TestSupport.loadUrlBlocking(host, tab, fixture)
         M0TestSupport.waitUntil("visible test page") {
-            main { host.getViewInstance(tab)?.webView?.isShown == true &&
-                host.currentSnapshot().tabs.any { it.isSelected && it.tabId == tab && !it.loading && it.confirmedUrl == fixture } }
+            // AndroidView.update reveals the WebView container on the next Compose frame.
+            rule.waitForIdle()
+            main {
+                val view = host.getViewInstance(tab)?.webView
+                val current = host.currentSnapshot().tabs.singleOrNull { it.isSelected }
+                check(current?.tabId == tab && !current.loading && current.confirmedUrl == fixture &&
+                    view?.url == fixture && view.isShown) {
+                    "selected=" + (current?.tabId == tab) + " loading=" + current?.loading +
+                        " committed=" + (current?.confirmedUrl == fixture) + " visible=" + view?.isShown
+                }
+                true
+            }
         }
         return main { requireNotNull(host.getViewInstance(tab)) }
     }
@@ -94,6 +104,7 @@ class RabFeaturesTest {
         assertFalse(main { host.requestFormSave(first.tabId, first.binding.navSeq) })
         assertFalse(main { host.requestFormSave(second.tabId, second.binding.navSeq + 1uL) })
         main { host.selectTab(first.tabId) }
+        rule.waitForIdle()
         assertTrue(main { field.acceptsForms() })
         main { field.allowForms("http://appassets.androidplatform.net") }
         assertTrue(excluded())
@@ -103,11 +114,15 @@ class RabFeaturesTest {
         assertTrue(main { field.acceptsForms() })
         M0TestSupport.loadUrlBlocking(host, first.tabId, TestPages.BASE + "http404.html")
         M0TestSupport.waitForJsTrue(host, first.tabId, "document.title === 'Err404'", "rendered HTTP error")
+        rule.waitForIdle()
         M0TestSupport.awaitDraw(field)
         assertTrue("HTTP errors must not restore form access at visual commit", excluded())
         assertFalse(main { host.requestFormSave(first.tabId, first.binding.navSeq) })
         M0TestSupport.loadUrlBlocking(host, first.tabId, fixture)
-        M0TestSupport.waitUntil("autofill restored on the next successful page") { main { field.acceptsForms() } }
+        M0TestSupport.waitUntil("autofill restored on the next successful page") {
+            rule.waitForIdle()
+            main { field.acceptsForms() }
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             val secret = visit(1)
             assertTrue(excluded())

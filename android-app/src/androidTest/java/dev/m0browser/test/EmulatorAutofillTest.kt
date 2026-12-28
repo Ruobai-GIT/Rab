@@ -55,6 +55,7 @@ class EmulatorAutofillTest {
             M0TestSupport.loadUrlBlocking(host, tab, TestPages.BASE + "rab-form.html")
             val web = main { requireNotNull(host.getViewInstance(tab)).webView }
             M0TestSupport.waitUntil("committed form") {
+                rule.waitForIdle()
                 main { web.isShown && web.isImportantForAutofill && web.width > 0 && host.currentSnapshot().tabs.any {
                     it.tabId == tab && !it.loading && it.confirmedUrl == TestPages.BASE + "rab-form.html"
                 } }
