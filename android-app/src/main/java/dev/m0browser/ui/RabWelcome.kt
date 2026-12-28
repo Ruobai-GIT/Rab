@@ -1,5 +1,6 @@
 package dev.m0browser.ui
 
+import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -24,12 +25,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
@@ -39,6 +42,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.m0browser.ui.RabIntro.ease
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** This layer remains mounted across all three steps. The dial, the pools of
  * light and the page indicator follow the same motion, including reversals. */
@@ -47,10 +53,14 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
     closing: Boolean, finish: () -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var arrived by rememberSaveable { mutableStateOf(false) }
-    val intro = remember { Animatable(if (arrived) 1f else 0f) }
+    val intro = remember {
+        Animatable(if (arrived || !ValueAnimator.areAnimatorsEnabled()) RabIntro.Duration.toFloat() else 0f)
+    }
     LaunchedEffect(Unit) {
         arrived = true
-        intro.animateTo(1f, tween(1200, easing = LinearEasing))
+        if (intro.value < RabIntro.Duration) {
+            intro.animateTo(RabIntro.Duration.toFloat(), tween(RabIntro.Duration, easing = LinearEasing))
+        }
     }
     val depart = animateFloatAsState(if (closing) 1f else 0f, tween(340, easing = SafariMotion.edit), label = "enter browser")
     val position = animateFloatAsState(step.toFloat(), tween(465, easing = SafariMotion.travel), label = "compass position")
@@ -65,29 +75,37 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
         val wide = maxWidth >= 620.dp && maxWidth > maxHeight * 1.18f
         val compact = maxHeight < 680.dp
         val hero = when {
-            wide -> minOf(maxHeight * .50f, maxWidth * .31f, 244.dp)
+            wide -> minOf(maxHeight * .50f, maxWidth * .26f, 244.dp)
             maxHeight < 570.dp -> 106.dp
             compact -> 144.dp
             maxHeight < 760.dp -> 172.dp
             else -> 220.dp
-        }
-        Canvas(Modifier.matchParentSize()) {
-            val t = SafariMotion.smooth(intro.value / .73f)
-            val journey = position.value / 2f
-            val w = size.width
-            val h = size.height
-            drawRect(sky, alpha = t)
-            val strength = if (dark) .21f else .19f
+        }.coerceAtMost((maxWidth - 42.dp).coerceAtLeast(0.dp) * .71f)
+        // Keep the three gradient shaders stable during flight. Only their
+        // strength and location change as the scene opens and the page moves.
+        Box(Modifier.matchParentSize().drawWithCache {
+            val strength = if (dark) .23f else .18f
             val wash = accent.value
-            val r = maxOf(w * .92f, h * .52f)
-            fun pool(x: Float, y: Float, color: Color, opacity: Float) {
-                val center = Offset(x * w, y * h)
-                drawCircle(Brush.radialGradient(listOf(color.copy(opacity * t), color.copy(0f)), center, r), r, center)
+            val r = maxOf(size.width * .92f, size.height * .52f, 1f)
+            fun light(color: Color) = Brush.radialGradient(listOf(color, color.copy(0f)), Offset.Zero, r)
+            val tint = light(wash)
+            val blue = light(Color(0xFF75CEFF))
+            onDrawBehind {
+                val ms = intro.value
+                val t = ease(ms, 0f, 920f)
+                val journey = position.value / 2f
+                val w = size.width
+                val h = size.height
+                drawRect(sky, alpha = t)
+                fun pool(x: Float, y: Float, brush: Brush, opacity: Float) {
+                    translate(x * w, y * h) { drawCircle(brush, r, Offset.Zero, opacity * t) }
+                }
+                val drift = 1f - ease(ms, 120f, 1510f)
+                pool(.06f + .86f * journey + .33f * drift, .12f + .13f * journey + .25f * drift, tint, strength)
+                pool(.96f - .84f * journey - .27f * drift, .51f - .18f * journey, blue, strength * .78f)
+                pool(.17f + .63f * journey, .88f, tint, strength * .52f)
             }
-            pool(.06f + .86f * journey, .12f + .13f * journey, wash, strength)
-            pool(.96f - .84f * journey, .51f - .18f * journey, Color(0xFF75CEFF), strength * .78f)
-            pool(.17f + .63f * journey, .88f, wash, strength * .52f)
-        }
+        })
         val safe = Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.safeDrawing)
             .widthIn(max = if (wide) 902.dp else 510.dp).fillMaxSize()
             .padding(horizontal = if (wide) 28.dp else 21.dp).graphicsLayer {
@@ -107,7 +125,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
                 horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 Box(Modifier.weight(.42f).fillMaxHeight()) {
                     WelcomeLogo(hero, intro.asState(), position, depart, accent, Modifier.align(Alignment.Center))
-                    WelcomeNavigation(step, intro.asState(), ::back, finish, Modifier.align(Alignment.TopCenter))
+                    WelcomeNavigation(step, ::back, finish, Modifier.align(Alignment.TopCenter))
                 }
                 Column(Modifier.weight(.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -119,7 +137,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
             }
         } else {
             Column(safe, horizontalAlignment = Alignment.CenterHorizontally) {
-                WelcomeNavigation(step, intro.asState(), ::back, finish)
+                WelcomeNavigation(step, ::back, finish)
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     WelcomeLogo(hero, intro.asState(), position, depart, accent)
@@ -132,12 +150,10 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
 }
 
 @Composable
-private fun WelcomeNavigation(step: Int, intro: State<Float>, back: () -> Unit, finish: () -> Unit,
+private fun WelcomeNavigation(step: Int, back: () -> Unit, finish: () -> Unit,
     modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Box(modifier.fillMaxWidth().heightIn(min = 52.dp).graphicsLayer {
-        alpha = SafariMotion.smooth((intro.value - .12f) / .42f)
-    }) {
+    Box(modifier.fillMaxWidth().heightIn(min = 52.dp)) {
         AnimatedVisibility(step > 0, Modifier.align(Alignment.CenterStart).blockWhen(step == 0),
             enter = fadeIn(tween(185)), exit = fadeOut(tween(130))) {
             GlyphButton(SafariIcons.Back, "上一步", Modifier.testTag("welcome_back").rabGlass(CircleShape, 1.dp),
@@ -156,11 +172,13 @@ private fun WelcomeNavigation(step: Int, intro: State<Float>, back: () -> Unit, 
 private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, depart: State<Float>,
     accent: State<Color>, modifier: Modifier = Modifier) {
     Box(modifier.size(hero).graphicsLayer {
-        // Only a small shared settling motion after the pointer docks. During
-        // the flight its screen-space path is independent of the dial reveal.
-        val pulse = SafariMotion.smooth((intro.value - .66f) / .07f) -
-            SafariMotion.smooth((intro.value - .73f) / .16f)
-        scaleX = (1f + .026f * pulse - .22f * depart.value) *
+        // Start on the visual centre. The camera pulls back before the text
+        // comes into view. Continue and Back keep the same dial mounted.
+        val ms = intro.value
+        val near = 1f - ease(ms, 150f, 1360f)
+        val settle = ease(ms, 1300f, 1450f) - ease(ms, 1450f, 1740f)
+        translationY = size.height * .16f * near
+        scaleX = (1f + .074f * near + .014f * settle - .22f * depart.value) *
             (1f - .12f * (1f - kotlin.math.abs(position.value - 1f)))
         scaleY = scaleX
     }, contentAlignment = Alignment.Center) {
@@ -173,11 +191,7 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
 private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> Unit, customize: () -> Unit,
     intro: State<Float>, role: RabBrowserRole) {
     val colors = MaterialTheme.colorScheme
-    AnimatedContent(step, modifier = Modifier.fillMaxWidth().graphicsLayer {
-        val reveal = SafariMotion.smooth((intro.value - .48f) / .34f)
-        alpha = reveal
-        translationY = (1f - reveal) * 26.dp.toPx()
-    }, contentAlignment = Alignment.TopCenter, transitionSpec = {
+    AnimatedContent(step, modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter, transitionSpec = {
         val sign = if (targetState > initialState) 1 else -1
         val arrival = slideInHorizontally(tween(400, 45, SafariMotion.settle)) { it * sign / 5 } +
             fadeIn(tween(245, delayMillis = 100))
@@ -194,7 +208,13 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                 1 -> "选择主题色"
                 else -> if (role.isDefault) "一切就绪" else "用 Rab 打开链接"
             }
-            Text(title, Modifier.testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
+            Text(title, Modifier.graphicsLayer {
+                val t = ease(intro.value, 1270f, 1680f)
+                alpha = t
+                translationY = 15.dp.toPx() * (1f - t)
+                scaleX = .965f + .035f * t
+                scaleY = scaleX
+            }.testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
                 color = colors.onBackground, fontSize = if (compact) 26.sp else 32.sp, lineHeight = if (compact) 32.sp else 40.sp,
                 letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             val subtitle = when (target) {
@@ -206,7 +226,11 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                     else -> "设为默认后，其他应用中的网页链接\n会在 Rab 中打开。"
                 }
             }
-            Text(subtitle, modifier = Modifier.padding(horizontal = 6.dp, vertical = if (compact) 5.dp else 12.dp),
+            Text(subtitle, modifier = Modifier.graphicsLayer {
+                val t = ease(intro.value, 1390f, 1810f)
+                alpha = t
+                translationY = 12.dp.toPx() * (1f - t)
+            }.padding(horizontal = 6.dp, vertical = if (compact) 5.dp else 12.dp),
                 color = colors.onSurfaceVariant, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
             if (target == 1) RabPalette(rgb, choose, customize, Modifier.widthIn(max = 382.dp).padding(top = if (compact) 2.dp else 10.dp)
                 .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true),
@@ -219,8 +243,9 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
 private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>, intro: State<Float>,
     depart: State<Float>, compact: Boolean, position: State<Float>, advance: () -> Unit, finish: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(Modifier.widthIn(max = 370.dp).fillMaxWidth().graphicsLayer {
-        val t = SafariMotion.smooth((intro.value - .60f) / .36f)
+    val available by remember(intro) { derivedStateOf { intro.value >= 1490f } }
+    Column(Modifier.widthIn(max = 370.dp).fillMaxWidth().blockWhen(!available).graphicsLayer {
+        val t = ease(intro.value, 1490f, RabIntro.Duration.toFloat())
         alpha = t
         translationY = (1f - t) * 22.dp.toPx() + depart.value * 46.dp.toPx()
     }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -247,7 +272,7 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
         }
         Button(onClick = {
             when {
-                position.value != step.toFloat() || intro.value < .6f -> Unit
+                position.value != step.toFloat() || !available -> Unit
                 step < 2 -> advance()
                 ask -> role.request()
                 else -> finish()
@@ -273,27 +298,56 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
     }
 }
 
+/** The ribbon traces the rim counterclockwise. Once the pointer is seated,
+ * the north light belongs to the step indicator and travels with it. */
 @Composable
 private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State<Color>) {
-    Canvas(Modifier.fillMaxSize()) {
-        val r = size.minDimension * .458f
-        val color = tint.value
-        val t = SafariMotion.smooth((intro.value - .17f) / .58f)
-        drawCircle(Brush.radialGradient(listOf(color.copy(.29f * t), Color.Transparent), radius = r * 1.22f), r * 1.22f)
-        drawCircle(color.copy(.21f * t), radius = r, style = Stroke(.85.dp.toPx()))
-        rotate(-54f * (1f - t) + position.value * 90f) {
-            repeat(48) { index ->
-                val major = index % 12 == 0
-                val length = r * (if (major) .093f else if (index % 3 == 0) .065f else .032f)
-                rotate(index * 7.5f) {
-                    val start = center - Offset(0f, r - 3.dp.toPx())
-                    drawLine(color.copy((if (major) .95f else .34f) * t), start, start + Offset(0f, length),
-                        strokeWidth = if (major) 2.dp.toPx() else 1.dp.toPx(), cap = StrokeCap.Round)
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        val flat = 1f - ease(intro.value, 570f, 1330f)
+        rotationX = 47f * flat
+        rotationZ = -10f * flat + position.value * 90f
+    }.drawWithCache {
+        val r = (size.minDimension * .458f).coerceAtLeast(1f)
+        val ink = tint.value
+        val glow = Brush.radialGradient(listOf(ink.copy(.27f), ink.copy(.095f), ink.copy(0f)), radius = r * 1.17f)
+        val glass = Brush.linearGradient(listOf(Color.White.copy(.43f), ink.copy(.04f), Color.White.copy(.27f)))
+        val rim = Brush.sweepGradient(listOf(ink.copy(.24f), Color.White.copy(.85f), ink.copy(.32f),
+            Color.White.copy(.87f), ink.copy(.24f)))
+        val stroke = Stroke(.85.dp.toPx(), cap = StrokeCap.Round)
+        val ticks = Array(60) { i ->
+            val a = i * 6.2831855f / 60f
+            Offset(sin(a), cos(a))
+        }
+        onDrawBehind {
+            val ms = intro.value
+            val reveal = ease(ms, 405f, 1220f)
+            if (reveal <= 0f) return@onDrawBehind
+            val sweep = ease(ms, 295f, 1320f)
+            val lock = ease(ms, 1160f, 1490f)
+            val pulse = ease(ms, 1210f, 1440f) - ease(ms, 1440f, 1800f)
+            drawCircle(glow, r * 1.17f, alpha = reveal * (.83f + .17f * pulse))
+            drawCircle(glass, r, alpha = reveal * .66f)
+            drawArc(rim, 90f, -360f * sweep, false, center - Offset(r, r), Size(r * 2f, r * 2f),
+                alpha = reveal, style = stroke)
+            ticks.forEachIndexed { i, vector ->
+                val start = i / 60f
+                val t = ease(sweep, start - .10f, start + .015f)
+                if (t <= 0f) return@forEachIndexed
+                val cardinal = i % 15 == 0
+                val length = r * when {
+                    cardinal -> .093f
+                    i % 5 == 0 -> .064f
+                    else -> .031f
                 }
+                val from = center + vector * (r - 3.dp.toPx())
+                val opacity = if (cardinal) .86f else if (i % 5 == 0) .52f else .29f
+                drawLine(ink.copy(opacity * t * reveal), from, from - vector * (length * t),
+                    strokeWidth = if (cardinal) 1.9.dp.toPx() else .9.dp.toPx(), cap = StrokeCap.Round)
             }
             val north = center - Offset(0f, r)
-            drawCircle(color.copy(.12f * t), 9.dp.toPx(), north)
-            drawCircle(color.copy(t), 4.dp.toPx(), north)
+            drawCircle(ink.copy(.15f * lock), (8f + 6f * pulse).dp.toPx(), north)
+            drawCircle(ink.copy(lock), (3.9f + .8f * pulse).dp.toPx(), north)
+            drawCircle(Color.White.copy(.87f * lock), 1.35.dp.toPx(), north)
         }
-    }
+    })
 }

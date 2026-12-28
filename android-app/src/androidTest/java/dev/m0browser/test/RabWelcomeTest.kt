@@ -58,13 +58,17 @@ class RabWelcomeTest {
             File(reports, "welcome-" + name + ".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { image.recycle() }
     }
-    private fun sample(tag: String, phase: String, duration: Int) {
+    private fun sample(tag: String, phase: String, duration: Int, interval: Int = 32) {
         if (!capture || !ValueAnimator.areAnimatorsEnabled()) return tap(tag)
         rule.mainClock.autoAdvance = false
         try {
             node(tag).performSemanticsAction(SemanticsActions.OnClick)
-            for (t in 32..duration step 32) {
-                rule.mainClock.advanceTimeBy(32)
+            for (t in interval..duration step interval) {
+                rule.mainClock.advanceTimeBy(interval.toLong())
+                if (phase == "12-replay" && t == 800) {
+                    node("welcome_skip").assertIsDisplayed().assertIsEnabled()
+                    node("welcome_next").assertDoesNotExist()
+                }
                 shot(phase + "-" + t.toString().padStart(4, '0'))
             }
         } finally { rule.mainClock.autoAdvance = true }
@@ -105,7 +109,7 @@ class RabWelcomeTest {
         node("welcome_logo").assertIsDisplayed()
         node("page_menu").assertDoesNotExist()
         shot("01-start")
-        sample("welcome_next", "02-palette", 512)
+        sample("welcome_next", "02-palette", 512, interval = 16)
         node("welcome_title").assertTextEquals("选择主题色")
         node("accent_0").assertIsSelected()
         for ((index, label) in listOf(6 to "纯白", 7 to "纯黑")) {
@@ -194,9 +198,25 @@ class RabWelcomeTest {
         assertEquals(0xFF6941EB.toInt(), settings.getInt("accent", 0))
         more()
         node("more_welcome").performScrollTo()
-        sample("more_welcome", "12-replay", 1536)
+        // Include the menu dismissal and a short hold after the 1968 ms intro.
+        sample("more_welcome", "12-replay", 2400, interval = 16)
         node("welcome_title").assertTextEquals("欢迎使用 Rab")
+        node("welcome_next").assertIsDisplayed().assertIsEnabled()
         tap("welcome_skip")
+        node("welcome").assertDoesNotExist()
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            // A skip mid-turn must not finish setup twice or navigate the tab.
+            more()
+            node("more_welcome").performScrollTo()
+            rule.mainClock.autoAdvance = false
+            try {
+                node("more_welcome").performSemanticsAction(SemanticsActions.OnClick)
+                rule.mainClock.advanceTimeBy(800)
+                node("welcome_skip").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+            } finally { rule.mainClock.autoAdvance = true }
+            rule.waitForIdle()
+        }
+        assertEquals(original, rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId })
         node("welcome").assertDoesNotExist()
         node("page_menu").assertIsDisplayed()
         assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))

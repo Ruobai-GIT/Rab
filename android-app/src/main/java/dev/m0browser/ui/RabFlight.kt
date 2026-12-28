@@ -11,121 +11,208 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import dev.m0browser.R
-import kotlin.math.atan2
+import dev.m0browser.ui.RabIntro.ease
+import kotlin.math.cos
 import kotlin.math.sin
 
-// Coordinates in the supplied 1254 px mark. Only the pointer travels. The wordmark,
-// compass and reflections always come from the actual launcher artwork.
-private const val LogoPixels = 1254f
-private const val Crop = 1.19f
-private const val Tile = .56f
-private val pivot = Offset(335f, 648f)
 private val violet = Color(0xFF7743FF)
-private val arrowInk = Brush.linearGradient(
-    listOf(Color(0xFF9775FC), Color(0xFF6330FC), Color(0xFF34169F)),
-    Offset(212f, 587f), Offset(359f, 744f),
-)
+private val frost = Color(0xFF8ADFFF)
 
-private fun pointer() = Path().apply {
-    moveTo(178f, 653f)
-    cubicTo(260f, 614f, 392f, 570f, 475f, 557f)
-    cubicTo(426f, 620f, 377f, 688f, 324f, 765f)
-    cubicTo(324f, 719f, 336f, 672f, 309f, 660f)
-    cubicTo(291f, 649f, 254f, 653f, 178f, 653f)
-    close()
+/** The two faces meet along the spine from the notch to the tip. Work in the
+ * supplied artwork's coordinates all the way through the handoff. */
+private class Needle {
+    private val wing = Path().apply {
+        moveTo(309f, 660f)
+        cubicTo(291f, 649f, 254f, 653f, 178f, 653f)
+        cubicTo(260f, 614f, 392f, 570f, 475f, 557f)
+        close()
+    }
+    private val pointer = Path().apply {
+        moveTo(178f, 653f)
+        cubicTo(260f, 614f, 392f, 570f, 475f, 557f)
+        cubicTo(426f, 620f, 377f, 688f, 324f, 765f)
+        cubicTo(324f, 719f, 336f, 672f, 309f, 660f)
+        cubicTo(291f, 649f, 254f, 653f, 178f, 653f)
+        close()
+    }
+    private val enamel = Brush.linearGradient(
+        listOf(Color(0xFFB49BFF), Color(0xFF6935FF), Color(0xFF321398)),
+        Offset(212f, 587f), Offset(359f, 744f),
+    )
+    private val iridescence = Brush.linearGradient(
+        listOf(frost, Color(0xFFAB83FF), Color(0xFF7443FF), Color(0xFFE6E8FF)),
+        Offset(194f, 650f), Offset(477f, 571f),
+    )
+    private val light = Brush.radialGradient(listOf(violet.copy(.28f), violet.copy(0f)), Offset.Zero, 225f)
+
+    fun draw(scope: DrawScope, ms: Float, u: Float) = with(scope) {
+        val alpha = ease(ms, 0f, 190f) * (1f - ease(ms, 1490f, 1570f))
+        if (alpha == 0f) return@with
+        val span = size.minDimension
+        val here = center + RabIntro.point(u) * span
+        val open = ease(ms, 16f, 420f)
+        val flatten = ease(u, .79f, 1f)
+        val bank = 1.42f * (1f - open) + .99f * sin(u * 6.2831855f) * (1f - flatten)
+        val depth = 1f + 2.34f * (1f - ease(u, 0f, .39f)) + .56f *
+            (ease(u, .45f, .76f) - ease(u, .76f, 1f))
+        val yaw = RabIntro.bearing(u) - 68f * (1f - open)
+        val zoom = span * RabIntro.UnitScale * depth
+        val gloss = alpha * (1f - flatten)
+        withTransform({
+            translate(here.x, here.y)
+            rotate(yaw, Offset.Zero)
+            scale(zoom, zoom, Offset.Zero)
+        }) {
+            drawCircle(light, 225f, Offset.Zero, alpha = gloss)
+            withTransform({
+                scale(1f, cos(bank), Offset.Zero)
+                rotate(33.024f, Offset.Zero)
+                translate(-RabIntro.pivot.x, -RabIntro.pivot.y)
+            }) {
+                drawPath(pointer, enamel, alpha)
+                drawPath(wing, iridescence, gloss * (.71f + .26f * sin(bank)))
+                drawLine(Color.White, Offset(309f, 660f), Offset(475f, 557f), 1.65f, alpha = gloss * .78f)
+                drawPath(pointer, Color.White, gloss * .56f, style = Stroke(1.4f))
+            }
+        }
+    }
 }
 
-// A single bend, arriving on the same upward bearing as the arrowhead.
-private fun approach(t: Float): Offset {
-    val u = 1f - t
-    return Offset(
-        -.91f * u * u * u - 3f * (.36f * t * u * u + .25f * t * t * u),
-        .36f * u * u * u + 3f * (.65f * t * u * u + .17f * t * t * u),
+/** A continuous, tapered strip sampled in *time*, not at a fixed distance.
+ * It stretches at speed and runs into the tip as the needle slows down. */
+private class Wake {
+    private val count = 40
+    private val right = FloatArray((count + 1) * 2)
+    private val fold = FloatArray(right.size)
+    private val silk = Path()
+    private val facet = Path()
+    private val thread = Path()
+    private val spectrum = Brush.linearGradient(
+        listOf(Color(0xFF8050FF), Color(0xFFAB85F9), Color(0xFF7586FF), frost),
+        Offset(-.46f, .18f), Offset(.39f, -.25f),
     )
+
+    fun draw(scope: DrawScope, ms: Float, u: Float) = with(scope) {
+        val opacity = ease(u, 0f, .13f) * (1f - ease(u, .83f, .998f))
+        if (opacity <= 0f) return@with
+        val tail = RabIntro.progress(ms - 350f)
+        silk.reset()
+        facet.reset()
+        thread.reset()
+        val head = RabIntro.point(u)
+        silk.moveTo(head.x, head.y)
+        facet.moveTo(head.x, head.y)
+        thread.moveTo(head.x, head.y)
+        for (i in 0..count) {
+            val k = i.toFloat() / count
+            val s = u + (tail - u) * k
+            val p = RabIntro.point(s)
+            val v = RabIntro.point(s + .002f) - RabIntro.point(s - .002f)
+            val normal = Offset(-v.y, v.x) / v.getDistance().coerceAtLeast(.0001f)
+            val width = .049f * (4f * k * (1f - k)) * (.44f + .56f * cos(5f * s) * cos(5f * s))
+            val edge = p + normal * width
+            val inner = p - normal * width
+            val crease = p + normal * (width * sin(9f * k + 7f * u))
+            silk.lineTo(edge.x, edge.y)
+            facet.lineTo(edge.x, edge.y)
+            thread.lineTo(crease.x, crease.y)
+            right[i * 2] = inner.x
+            right[i * 2 + 1] = inner.y
+            fold[i * 2] = crease.x
+            fold[i * 2 + 1] = crease.y
+        }
+        for (i in count downTo 0) {
+            silk.lineTo(right[2 * i], right[2 * i + 1])
+            facet.lineTo(fold[2 * i], fold[2 * i + 1])
+        }
+        silk.close()
+        facet.close()
+        val span = size.minDimension
+        withTransform({
+            translate(scope.center.x, scope.center.y)
+            scale(span, span, Offset.Zero)
+        }) {
+            drawPath(silk, spectrum, .34f * opacity)
+            drawPath(facet, spectrum, .52f * opacity)
+            drawPath(silk, Color.White, .55f * opacity, style = Stroke(.65.dp.toPx() / span))
+            drawPath(thread, Color.White, .94f * opacity, style = Stroke(.95.dp.toPx() / span))
+        }
+    }
 }
 
 @Composable
 internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
     val shape = RoundedCornerShape(27)
-    val pointer = remember { pointer() }
-    val cutout = remember { Path().apply {
-        // Inset inside the white face, clear of the dark stem of the R.
-        moveTo(153f, 660f)
-        cubicTo(239f, 608f, 416f, 552f, 490f, 550f)
-        lineTo(319f, 779f)
-        lineTo(309f, 684f)
-        lineTo(271f, 664f)
-        close()
-    } }
-    Box(Modifier.fillMaxSize(Tile).graphicsLayer {
-        val reveal = SafariMotion.smooth((intro.value - .21f) / .37f)
+    val needle = remember { Needle() }
+    val wake = remember { Wake() }
+    // The ribbon slips behind the glass. Only the needle crosses its face.
+    Canvas(Modifier.matchParentSize()) {
+        val ms = intro.value
+        if (ms < RabIntro.Dock) wake.draw(this, ms, RabIntro.progress(ms))
+    }
+    Box(Modifier.fillMaxSize(RabIntro.Tile).graphicsLayer {
+        val reveal = ease(intro.value, 640f, 1150f)
         alpha = reveal
-        scaleX = .89f + .11f * reveal
+        rotationX = 27f * (1f - reveal)
+        rotationZ = -9f * (1f - reveal)
+        scaleX = .91f + .09f * reveal
         scaleY = scaleX
-        rotationZ = -6f * (1f - reveal)
+        translationY = (1f - reveal) * size.height * .12f
     }.shadow(14.dp, shape, clip = false, ambientColor = tint.value, spotColor = tint.value)
         .clip(shape).background(Color(0xFFF6F6FE)).testTag("welcome_logo")) {
         Image(painterResource(R.drawable.rab_logo), null, Modifier.fillMaxSize().graphicsLayer {
-            scaleX = Crop
-            scaleY = Crop
-        }.drawWithContent {
-            if (intro.value >= .71f) drawContent() else {
-                val factor = size.width / LogoPixels
-                withTransform({ scale(factor, factor, Offset.Zero) }) {
-                    clipPath(cutout, ClipOp.Difference) {
-                        withTransform({ scale(1f / factor, 1f / factor, Offset.Zero) }) {
-                            this@drawWithContent.drawContent()
-                        }
+            scaleX = RabIntro.Crop
+            scaleY = RabIntro.Crop
+        }.drawWithCache {
+            // Fill only the white area occupied by the printed arrow. The live
+            // needle sits on top until it is stationary and the ink is restored.
+            val f = size.width / RabIntro.Artwork
+            val socket = Path().apply {
+                moveTo(153f * f, 660f * f)
+                cubicTo(239f * f, 608f * f, 416f * f, 552f * f, 490f * f, 550f * f)
+                lineTo(319f * f, 779f * f)
+                lineTo(309f * f, 684f * f)
+                lineTo(271f * f, 664f * f)
+                close()
+            }
+            val seam = Brush.linearGradient(listOf(Color(0xFFF9F9FE), Color(0xFFF2F2FC)),
+                Offset(290f * f, 560f * f), Offset(325f * f, 770f * f))
+            onDrawWithContent {
+                drawContent()
+                val cover = 1f - ease(intro.value, RabIntro.Dock, 1490f)
+                if (cover > 0f) drawPath(socket, seam, cover)
+            }
+        })
+        Box(Modifier.matchParentSize().drawWithCache {
+            val shine = Brush.linearGradient(listOf(Color.White.copy(0f), Color.White, Color.White.copy(0f)),
+                Offset.Zero, Offset(size.width * .52f, size.height * .24f))
+            onDrawBehind {
+                val t = ease(intro.value, 1250f, 1750f)
+                if (t > 0f && t < 1f) {
+                    val dx = size.width * (2.3f * t - .8f)
+                    withTransform({ translate(dx, 0f) }) {
+                        drawRect(shine, Offset(-dx, 0f), size, alpha = .22f)
                     }
                 }
             }
-        })
-        Box(Modifier.matchParentSize().border(1.dp, Color.White.copy(.76f), shape))
+        }.border(1.dp, Color.White.copy(.76f), shape))
     }
     Canvas(Modifier.matchParentSize()) {
-        val phase = intro.value
-        if (phase >= .78f) return@Canvas
-        val span = size.minDimension
-        val unit = span * Tile * Crop / LogoPixels
-        val destination = center + (pivot - Offset(LogoPixels / 2f, LogoPixels / 2f)) * unit
-        val t = SafariMotion.smooth((phase + .025f) / .735f)
-        val opacity = SafariMotion.smooth(phase / .10f) * (1f - SafariMotion.smooth((phase - .71f) / .07f))
-        val here = destination + approach(t) * span
-        val direction = approach((t + .005f).coerceAtMost(1f)) - approach((t - .005f).coerceAtLeast(0f))
-        val heading = (atan2(direction.y, direction.x) * 57.29578f + 34f) * (1f - SafariMotion.smooth((t - .68f) / .32f))
-        val lift = sin(t * 3.1415927f).coerceAtLeast(0f)
-        val zoom = unit * (1f + .94f * (1f - SafariMotion.smooth((t - .27f) / .73f)))
-        var previous = here
-        for (i in 1..14) {
-            val k = 1f - i / 15f
-            val point = destination + approach((t - i * .021f).coerceAtLeast(0f)) * span
-            drawLine(violet.copy(.24f * k * lift), previous, point, span * .029f * k, StrokeCap.Round)
-            previous = point
-        }
-        if (lift > 0f) {
-            val r = span * .27f
-            drawCircle(Brush.radialGradient(listOf(violet.copy(.40f * lift), Color.Transparent), here, r), r, here)
-        }
-        withTransform({
-            translate(here.x, here.y)
-            rotate(heading, Offset.Zero)
-            scale(zoom, zoom, Offset.Zero)
-            translate(-pivot.x, -pivot.y)
-        }) { drawPath(pointer, arrowInk, alpha = opacity) }
+        val ms = intro.value
+        if (ms < 1570f) needle.draw(this, ms, RabIntro.progress(ms))
     }
 }
