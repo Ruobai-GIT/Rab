@@ -17,6 +17,7 @@ import dev.m0browser.browser.core.BookmarkDto
 import dev.m0browser.browser.core.BridgeException
 import dev.m0browser.browser.core.BrowserBridge
 import dev.m0browser.browser.core.BrowserSnapshotDto
+import dev.m0browser.browser.core.TabInfoDto
 import dev.m0browser.browser.core.ViewBindingDto
 import dev.m0browser.browser.core.VisitRowDto
 import dev.m0browser.browser.download.DownloadRequest
