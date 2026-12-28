@@ -739,7 +739,14 @@ class SafariUiTest {
     @Test
     fun zoomedPageKeepsItsOwnTwoFingerGesture() {
         visit(TestPages.BASE + "p9723.html")
+        // Page commit can precede Chromium's first rendered viewport and IME dismissal.
+        // Measure the baseline only after the document can actually accept a zoom.
+        rule.awaitAddressControl("tabs_button")
         val view = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(tabId)?.webView) }
+        awaitDraw(view)
+        rule.waitUntil(5_000L) { M0TestSupport.runOnMainSyncReturn {
+            view.isShown && view.isLaidOut && view.canZoomIn() && !view.canZoomOut()
+        } }
         val initialScale = M0TestSupport.runOnMainSyncReturn { view.scale }
         M0TestSupport.runOnMainSync { view.zoomBy(1.6f) }
         rule.waitUntil(5_000L) { M0TestSupport.runOnMainSyncReturn { view.canZoomOut() && view.scale > initialScale * 1.4f } }
@@ -1102,12 +1109,16 @@ class SafariUiTest {
     fun cancellingEditRestoresTheFullUrlAndKeepsOneFocusedEditor() {
         val url = TestPages.BASE + "p9711.html?draft=first"
         visit(url)
+        // On API 29 the system keyboard can move the tap target after Compose is idle,
+        // even with animations disabled. Keep both taps and the pre-input focus checks.
+        rule.awaitAddressControl("address_bar")
         click("address_bar")
         rule.onNodeWithTag("address_bar").assertIsFocused().assertTextEquals(url).performTextClearance()
         rule.onNodeWithTag("address_bar").performTextInput("未提交的内容")
         click("cancel_edit")
         rule.onNodeWithTag("address_go").assertDoesNotExist()
         rule.onNodeWithTag("tabs_button").assertIsDisplayed()
+        rule.awaitAddressControl("address_bar")
         click("address_bar")
         rule.onAllNodesWithTag("address_bar", useUnmergedTree = true).assertCountEquals(1)
         rule.onNodeWithTag("address_bar").assertIsFocused().assertTextEquals(url)

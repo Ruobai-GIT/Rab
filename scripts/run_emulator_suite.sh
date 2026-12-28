@@ -76,10 +76,11 @@ restore_keyboard() {
   previous_ime=''
 }
 
-# On the Google 16 KiB image with WebView 133, sampled ART Metrics Background
-# threads can crash in KernelSupportsUffd inside the renderer. ART reloads this
-# volatile property at fork. Leave system_server, the sandbox and the APK alone.
-unset previous_art_mods
+# This disposable Google 16 KiB image ships WebView 133. Its renderer can
+# crash in KernelSupportsUffd when ART samples a process for telemetry. ART
+# reloads flags at fork, preferring DeviceConfig over the dalvik.vm property.
+# Keep the sandbox and test assertions intact and restore the exact prior value.
+unset art_property previous_art_mods
 configure_art_metrics() {
   local info=test-results/instrument-BridgeReleaseTest.log
   [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k && "$serial" =~ ^emulator-[0-9]+$ &&
@@ -88,12 +89,17 @@ configure_art_metrics() {
      "$(tr -d '\r' < test-results/page_size.txt)" == PAGE_SIZE=16384 ]] || return 0
   grep -Fq '"device": "emu64xa16k"' "$info" || return 0
   grep -Fq '"webViewPackage": "com.google.android.webview 133.0.6943.137"' "$info" || return 0
-  local prop=dalvik.vm.metrics.reporting-mods override original
-  override=$(adb_cmd shell getprop persist.device_config.runtime_native.metrics.reporting-mods | tr -d '\r')
+  [[ "$(adb_cmd shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]] || return 0
+  local prop=persist.device_config.runtime_native.metrics.reporting-mods original
   original=$(adb_cmd shell getprop "$prop" | tr -d '\r')
-  printf 'property=%s\nbefore=%s\nserver=%s\n' "$prop" "$original" "$override" > test-results/art-metrics.txt
-  # Never override a lab policy. An empty property selects ART's default sampling rate.
-  [[ -z "$override" && "$original" =~ ^[0-9]*$ && "$original" != 0 ]] || return 0
+  if [[ -z "$original" ]]; then
+    prop=dalvik.vm.metrics.reporting-mods
+    original=$(adb_cmd shell getprop "$prop" | tr -d '\r')
+  fi
+  printf 'property=%s\nbefore=%s\n' "$prop" "$original" > test-results/art-metrics.txt
+  # Only the image's 2-in-100 default (explicit or implicit) is eligible.
+  [[ -z "$original" || "$original" == 2 ]] || return 0
+  art_property=$prop
   previous_art_mods=$original
   adb_cmd shell su 0 setprop "$prop" 0
   [[ "$(adb_cmd shell getprop "$prop" | tr -d '\r')" == 0 ]]
@@ -101,13 +107,13 @@ configure_art_metrics() {
 }
 
 restore_art_metrics() {
-  [[ -v previous_art_mods ]] || return 0
-  local prop=dalvik.vm.metrics.reporting-mods restored
-  adb_cmd shell "su 0 setprop $prop '$previous_art_mods'" || return 1
-  restored=$(adb_cmd shell getprop "$prop" | tr -d '\r') || return 1
+  [[ -n "${art_property:-}" ]] || return 0
+  local restored
+  adb_cmd shell "su 0 setprop $art_property '$previous_art_mods'" || return 1
+  restored=$(adb_cmd shell getprop "$art_property" | tr -d '\r') || return 1
   echo "restored=$restored" >> test-results/art-metrics.txt
   [[ "$restored" == "$previous_art_mods" ]] || return 1
-  unset previous_art_mods
+  unset art_property previous_art_mods
 }
 
 collect_reports() {
@@ -338,10 +344,6 @@ run_class() {
     wait "$trace_pid" 2>/dev/null || true
   fi
   set -e
-  if [[ -v previous_art_mods ]] && grep -Fq 'art::KernelSupportsUffd()' "${log%.log}-runner.txt"; then
-    echo "::error::ART renderer crash in $cls despite the emulator telemetry setting"
-    record_failure "ART renderer crash in $cls"
-  fi
   if [ "$rc" -ne 0 ] || ! grep -Eq '^OK [(][1-9][0-9]* tests?[)]' "$log"; then
     echo "FAILED class $cls (exit=$rc)"
     require_device_after_failure "$cls"
@@ -545,9 +547,6 @@ elif [ "$SUITE" = "api29" ]; then
   run_class "TabRestoreAndRecoveryTest"
 fi
 
-# Restore the image setting before checking normal process-death behavior.
-restore_art_metrics
-
 # External real SIGKILL tests run LAST (they intentionally kill the app process and restart adbd).
 # Failure in A08/A09 is fatal for the suite.
 echo "=== Running external real process death tests (A08 main SIGKILL, A09 renderer SIGKILL) ==="
@@ -557,6 +556,23 @@ EXT_RC=${PIPESTATUS[0]}
 set -e
 if [ "$EXT_RC" -ne 0 ]; then
   record_failure "External real process death tests (A08/A09) exit=$EXT_RC"
+fi
+
+# A test can finish before Chromium reports a renderer exit. Inspect every
+# class trace even if the device already had its own non-default setting.
+if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k ]]; then
+  if [[ -n "${art_property:-}" ]]; then
+    [[ "$(adb_cmd shell getprop "$art_property" | tr -d '\r')" == 0 ]] || record_failure "ART sampling changed during the suite"
+  fi
+  restore_art_metrics || record_failure "unable to restore ART sampling"
+  for trace in test-results/instrument-*-runner.txt; do
+    if [[ ! -s "$trace" ]]; then
+      record_failure "missing instrumentation trace: $trace"
+    elif grep -Fq 'art::KernelSupportsUffd()' "$trace"; then
+      echo "::error::ART metrics crash in $trace"
+      record_failure "ART metrics crash in $trace"
+    fi
+  done
 fi
 
 mkdir -p test-results

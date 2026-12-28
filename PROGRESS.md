@@ -5,7 +5,8 @@
 - 仓库已更名为 [Rab](https://github.com/Ruobai-GIT/Rab)。应用包名仍为 `dev.m0browser`。本分支的安装包和验收方法见 [README](README.md#下载安装)。
 - 起始引导支持跳过、选色和可取消的默认浏览器请求。页面菜单从地址栏按钮展开，“更多”收纳主题色、浏览器标识和引导重放。已支持双指捏合、卡片拖动排序、顶部栏目滑选、电脑模式和相机或相册扫码。
 - 语音输入支持系统和设备端识别，服务不可用时回到键盘。相机和麦克风仅按浏览器功能申请，网页媒体权限另行处理。内置下载器支持 [1–16 路并发和断点续传](README.md#内置下载器)，仍不支持登录态、POST 或指定文档提供方下载。
-- [构建 70](https://github.com/Ruobai-GIT/Rab/actions/runs/52231309045) 和 [复测 31](https://github.com/Ruobai-GIT/Rab/actions/runs/52235351277) 在 Android 16 的不同界面测试中记录到 WebView 133 渲染进程的 ART 指标线程异常。本轮将采样处理限定在对应的 GitHub 镜像中，去掉按用例重试，保留界面断言。验收结果以[分支工作流](https://github.com/Ruobai-GIT/Rab/actions?query=branch%3Afeat%2Fsafari-ui)为准。
+- [构建 70](https://github.com/Ruobai-GIT/Rab/actions/runs/52231309045) 和 [复测 31](https://github.com/Ruobai-GIT/Rab/actions/runs/52235351277) 在 Android 16 的不同界面测试中记录到 WebView 133 渲染进程的 ART 指标线程异常。本轮将采样处理限定在对应的 GitHub 镜像中，去掉按用例重试，保留界面断言。
+- [构建 71](https://github.com/Ruobai-GIT/Rab/actions/runs/52269643368) 通过常规矩阵，但日志仍记录了后台指标线程崩溃。镜像为采样率提供了优先级更高的预设值。脚本现按实际优先级读回和恢复采样设置，并将残留的同类崩溃计为失败。[关闭动画复测](https://github.com/Ruobai-GIT/Rab/actions/runs/52271227605) 中，Android 10 的地址栏重新聚焦与初始缩放未通过。测试现先确认键盘收起后控件的位置稳定、网页可绘制并能缩放，再执行原操作和断言。验收结果以[分支工作流](https://github.com/Ruobai-GIT/Rab/actions?query=branch%3Afeat%2Fsafari-ui)为准。
 
 ## 2026-12-24 · M0 历史基线
 
