@@ -36,6 +36,11 @@ class RabWelcomeTest {
         node(tag).assertIsDisplayed().assertIsEnabled().performClick()
         rule.waitForIdle()
     }
+    private fun customColorIsVisible() {
+        val row = node("accent_custom")
+        rule.waitUntil(10_000L) { row.isDisplayed() }
+        row.assertIsDisplayed().assertTextContains("#2468AE")
+    }
     private fun more() {
         tap("page_menu")
         node("menu_more").performScrollTo()
@@ -129,11 +134,13 @@ class RabWelcomeTest {
         node("mixer_apply").assertIsEnabled()
         shot("04-mixer", node("color_mixer"))
         tap("mixer_apply")
-        rule.onNodeWithText("#2468AE").assertIsDisplayed()
+        ready()
+        node("color_mixer").assertDoesNotExist()
+        customColorIsVisible()
         sample("welcome_next", "05-role", 512)
         shot("06-role")
         tap("welcome_back")
-        rule.onNodeWithText("#2468AE").assertIsDisplayed()
+        customColorIsVisible()
         tap("welcome_next")
         sample(if (held) "welcome_finish" else "welcome_later", "07-browse", 416)
         assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))

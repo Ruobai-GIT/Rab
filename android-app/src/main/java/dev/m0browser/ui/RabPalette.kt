@@ -8,6 +8,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -27,6 +29,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -56,8 +59,14 @@ private val spectrum = (0..12).map { Color.hsv(it * 30f, .8f, .98f) }
 
 /** Both the first run and the menu edit the same opaque RGB value. */
 @Composable
-internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, customize: () -> Unit, modifier: Modifier = Modifier) {
+internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, customize: () -> Unit, modifier: Modifier = Modifier,
+    revealCustomSelection: Boolean = false) {
     val colors = MaterialTheme.colorScheme
+    val reveal = remember { BringIntoViewRequester() }
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(revealCustomSelection, placed, rgb) {
+        if (revealCustomSelection && placed && presets.none { it.second == rgb }) reveal.bringIntoView()
+    }
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
         Row(Modifier.selectableGroup().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             presets.forEachIndexed { index, (name, value) ->
@@ -81,6 +90,7 @@ internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, customize: () -> Unit, 
         }
         HorizontalDivider(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), .6.dp, colors.onSurface.copy(.12f))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).testTag("accent_custom")
+            .bringIntoViewRequester(reveal).onGloballyPositioned { placed = true }
             .safariTap(onClick = customize).heightIn(min = 48.dp).padding(horizontal = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(28.dp).background(Brush.sweepGradient(spectrum), CircleShape).padding(4.dp)
@@ -173,8 +183,16 @@ internal fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> 
         }
         HorizontalDivider(color = colors.onSurface.copy(.12f))
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("mixer_cancel")) { Text("取消") }
-            TextButton(onClick = { if (valid) onApply(value) }, enabled = valid,
+            TextButton(onClick = {
+                focus.clearFocus()
+                onDismiss()
+            }, modifier = Modifier.testTag("mixer_cancel")) { Text("取消") }
+            TextButton(onClick = {
+                if (valid) {
+                    focus.clearFocus()
+                    onApply(value)
+                }
+            }, enabled = valid,
                 modifier = Modifier.testTag("mixer_apply")) { Text("使用此颜色") }
         }
     }

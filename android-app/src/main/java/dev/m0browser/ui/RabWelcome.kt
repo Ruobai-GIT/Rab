@@ -221,7 +221,8 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
             Text(subtitle, modifier = Modifier.padding(horizontal = 6.dp, vertical = if (compact) 5.dp else 12.dp),
                 color = colors.onSurfaceVariant, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
             if (target == 1) RabPalette(rgb, choose, customize, Modifier.widthIn(max = 382.dp).padding(top = if (compact) 2.dp else 10.dp)
-                .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true))
+                .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true),
+                revealCustomSelection = target == step && !transition.isRunning)
         }
     }
 }
