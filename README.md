@@ -4,7 +4,7 @@
 
 Rab 是一款面向 Android 10 及以上系统的浏览器。上滑底部地址栏或双指捏拢网页，就能查看打开的标签。在卡片上双指张开，即可回到网页。
 
-**[下载 Android 安装包](https://github.com/Ruobai-GIT/Rab/releases)**　·　[使用指南](https://github.com/Ruobai-GIT/Rab/blob/feat/safari-ui/README.md)　·　[开发分支](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)
+**[下载 Rab 0.2.73 APK](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.73/Rab-0.2.73-release.apk)**　·　[最新发布说明](https://github.com/Ruobai-GIT/Rab/releases/latest)　·　[使用指南](https://github.com/Ruobai-GIT/Rab/blob/feat/safari-ui/README.md)　·　[开发分支](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)
 
 <p align="center">
   <img src="docs/screenshots/welcome.png" width="30%" alt="欢迎使用 Rab，可跳过引导">
@@ -14,7 +14,7 @@ Rab 是一款面向 Android 10 及以上系统的浏览器。上滑底部地址�
 
 ## 安装与更新
 
-在 [Releases](https://github.com/Ruobai-GIT/Rab/releases) 的 **Assets** 中选择以 `-release.apk` 结尾的文件，直接安装即可。一个安装包同时支持 `arm64-v8a` 和 `x86_64`。文件的 SHA-256 见对应版本的发布说明。
+点击上方链接可直接下载安装包。也可以在 [全部版本](https://github.com/Ruobai-GIT/Rab/releases) 的 **Assets** 中选择以 `-release.apk` 结尾的文件。一个安装包同时支持 `arm64-v8a` 和 `x86_64`。文件的 SHA-256 见对应版本的发布说明。
 
 已安装同签名旧版时，直接覆盖更新即可。Rab 沿用包名 `dev.m0browser`。如系统提示签名冲突或版本过低，请保留原应用和数据，先核对版本与签名。
 
