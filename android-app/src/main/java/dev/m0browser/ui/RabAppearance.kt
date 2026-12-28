@@ -33,6 +33,7 @@ internal fun RabAppearance(
     val welcome = replay || firstLaunch
     val palette = state.panel == BrowserPanel.Palette
     var choice by rememberSaveable(welcome, palette) { mutableIntStateOf(saved) }
+    var mixing by rememberSaveable(welcome, palette) { mutableStateOf(false) }
     val rgb = if (welcome || palette) choice else saved
     fun save(finishWelcome: Boolean) {
         saved = choice
@@ -50,14 +51,22 @@ internal fun RabAppearance(
             // Keep the selected page, scroll positions and host intact throughout the handoff.
             Box(Modifier.fillMaxSize().blockWhen(covered)) { browser(role, covered) }
             if (palette && !covered) SafariTheme(state.selectedTab?.mode == 1u) {
-                RabPaletteDialog(rgb, { choice = it }, model::dismissPanel) { save(false) }
+                RabPaletteDialog(rgb, { choice = it }, { mixing = true }, model::dismissPanel) { save(false) }
             }
             AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(195)),
                 exit = fadeOut(tween(355, easing = SafariMotion.edit))) {
                 SafariSystemBars(privateMode = false)
                 SafariTheme(privateMode = false) {
-                    RabWelcome(role, rgb, { choice = it }, closing = !welcome,
+                    RabWelcome(role, rgb, { choice = it }, { mixing = true }, closing = !welcome,
                         finish = { if (welcome) save(true) })
+                }
+            }
+            // The mixer stays at the same composition position when the welcome
+            // layout switches between one and two columns during rotation.
+            if (mixing && (welcome || palette)) SafariTheme(!welcome && state.selectedTab?.mode == 1u) {
+                ColorMixer(rgb, onDismiss = { mixing = false }) {
+                    choice = it
+                    mixing = false
                 }
             }
         }

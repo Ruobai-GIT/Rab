@@ -3,6 +3,8 @@ package dev.m0browser.test
 import android.animation.ValueAnimator
 import android.app.role.RoleManager
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.WindowManager
@@ -69,6 +71,20 @@ class RabWelcomeTest {
         }
         rule.waitForIdle()
     }
+    private fun rotate(request: Int, landscape: Boolean, dialog: Boolean = false) {
+        rule.activityRule.scenario.onActivity { it.requestedOrientation = request }
+        M0TestSupport.waitUntil("welcome rotation", 20_000L) {
+            M0TestSupport.runOnMainSyncReturn {
+                val activity = rule.activity
+                val bounds = activity.window.decorView
+                val orientation = if (landscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+                activity.resources.configuration.orientation == orientation && bounds.height > 0 &&
+                    (bounds.width > bounds.height) == landscape && activity.isRealBridgeReadyForTest() &&
+                    (dialog || activity.hasWindowFocus())
+            }
+        }
+        rule.waitForIdle()
+    }
     @After fun resetAccentForNextSuite() {
         // Isolate other test classes even if this one fails. Never runs in the production APK.
         check(settings.edit().putBoolean("welcomed", true).remove("accent").commit())
@@ -93,8 +109,21 @@ class RabWelcomeTest {
         rule.activityRule.scenario.recreate()
         ready()
         node("accent_2").assertIsSelected()
-        tap("accent_custom")
-        node("accent_hex").performTextReplacement("F0")
+        try {
+            rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, landscape = true)
+            node("accent_2").assertIsSelected().assertIsDisplayed()
+            val logo = node("welcome_logo").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            val swatches = node("accent_custom").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            val next = node("welcome_next").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            assertTrue("Split the dial and color controls", logo.right < swatches.left && swatches.bottom <= next.top)
+            shot("13-wide")
+            tap("accent_custom")
+            node("accent_hex").performTextReplacement("F0")
+            node("mixer_apply").assertIsNotEnabled()
+        } finally {
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, landscape = false, dialog = true)
+        }
+        node("accent_hex").assertTextContains("F0")
         node("mixer_apply").assertIsNotEnabled()
         node("accent_hex").performTextReplacement("#2468AE")
         node("mixer_apply").assertIsEnabled()
@@ -133,6 +162,12 @@ class RabWelcomeTest {
         tap("more_accent")
         tap("accent_custom")
         node("accent_slider_0").performSemanticsAction(SemanticsActions.SetProgress) { it(273f) }
+        node("accent_slider_1").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        node("accent_slider_2").performSemanticsAction(SemanticsActions.SetProgress) { it(1f) }
+        node("accent_slider_0").performSemanticsAction(SemanticsActions.SetProgress) { it(120f) }
+        node("accent_hex").assertTextContains("00FF00")
+        node("accent_slider_2").performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        node("accent_hex").assertTextContains("000000")
         node("accent_hex").performTextReplacement("FFFFFF")
         tap("mixer_cancel")
         rule.onNodeWithText("#2468AE").assertIsDisplayed()

@@ -1,5 +1,6 @@
 package dev.m0browser.test
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
@@ -52,11 +53,15 @@ class DownloadNotificationTest {
                 true
             }
         }
+        val appearance = M0TestSupport.context().getSharedPreferences("rab_appearance", Context.MODE_PRIVATE)
+        val welcomed = appearance.getBoolean("welcomed", false)
         try {
+            check(appearance.edit().putBoolean("welcomed", false).commit())
             InstrumentationRegistry.getInstrumentation().startActivitySync(
                 Intent(notice).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
             )
             expectDownloads()
+            compose.onNodeWithTag("welcome").assertDoesNotExist()
             recreate()
             expectDownloads()
             compose.onNodeWithTag("download_done").performClick()
@@ -64,9 +69,12 @@ class DownloadNotificationTest {
             recreate()
             compose.onNodeWithTag("address_bar").assertIsDisplayed()
             compose.onNodeWithTag("downloads_panel").assertDoesNotExist()
+            compose.onNodeWithTag("welcome").assertDoesNotExist()
+            assertFalse(appearance.getBoolean("welcomed", false))
             M0TestSupport.runOnMainSync { activity().startActivity(notice) }
             expectDownloads()
         } finally {
+            check(appearance.edit().putBoolean("welcomed", welcomed).commit())
             M0TestSupport.runOnMainSync { M0TestSupport.app().pendingActivity?.finish() }
         }
     }

@@ -88,6 +88,24 @@ class BrowserRoleTest {
             assertEquals(held, manager.isRoleHeld(browser))
             action.assertIsDisplayed().assertIsEnabled()
             assertEquals(1, launches.size)
+
+            // Replaying setup must be equally optional. A canceled role request
+            // keeps both choices visible and never causes an automatic second prompt.
+            rule.onNodeWithTag("more_welcome").performScrollTo().performClick()
+            repeat(2) { rule.onNodeWithTag("welcome_next").assertIsDisplayed().performClick() }
+            rule.onNodeWithTag("welcome_later").assertIsDisplayed().assertIsEnabled()
+            assertEquals(1, launches.size)
+            val setup = rule.onNodeWithTag("welcome_default").assertIsDisplayed()
+            setup.assertIsEnabled().performClick()
+            instrumentation.waitForIdleSync()
+            rule.waitForIdle()
+            assertEquals(2, launches.size)
+            assertTrue(launch.filterEquals(launches.last()))
+            setup.assertIsDisplayed().assertIsEnabled()
+            rule.onNodeWithTag("welcome_later").assertIsDisplayed().assertIsEnabled().performClick()
+            rule.onNodeWithTag("page_menu").assertIsDisplayed()
+            assertEquals(2, launches.size)
+            assertEquals(held, manager.isRoleHeld(browser))
         } finally {
             instrumentation.removeMonitor(monitor)
         }

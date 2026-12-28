@@ -1916,6 +1916,17 @@ class SafariUiTest {
             val windowHeight = M0TestSupport.runOnMainSyncReturn { rule.activity.window.decorView.height }
             val density = rule.activity.resources.displayMetrics.density
             frame("29-dark-start") { checkBottomControls(it, resting, dark = true) }
+            pageAction("menu_more")
+            rule.onNodeWithTag("more_welcome").performScrollTo().performClick()
+            rule.onNodeWithTag("welcome_title").assertTextEquals("欢迎使用 Rab")
+            frame("68-welcome-night")
+            click("welcome_next")
+            rule.onNodeWithTag("accent_0").assertIsSelected()
+            frame("68-palette-night")
+            click("welcome_back")
+            click("welcome_skip")
+            rule.onNodeWithTag("welcome").assertDoesNotExist()
+            assertEquals(resting, bounds("address_capsule"))
             click("page_menu")
             rule.onNodeWithTag("menu_edit_start").assertIsDisplayed()
             frame("59-dark-menu")

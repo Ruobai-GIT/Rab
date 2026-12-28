@@ -2,6 +2,7 @@ package dev.m0browser.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -39,14 +40,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.m0browser.R
 
-/** This layer remains mounted across all three steps. The dial, the two pools of
+/** This layer remains mounted across all three steps. The dial, the pools of
  * light and the page indicator follow the same motion, including reversals. */
 @Composable
-internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, closing: Boolean, finish: () -> Unit) {
+internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, customize: () -> Unit,
+    closing: Boolean, finish: () -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var arrived by rememberSaveable { mutableStateOf(false) }
     val intro = remember { Animatable(if (arrived) 1f else 0f) }
@@ -64,10 +67,13 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
     BackHandler { if (!closing) back() }
     BoxWithConstraints(Modifier.fillMaxSize().blockWhen(closing).background(colors.background)
         .testTag("welcome").semantics { paneTitle = "欢迎使用 Rab" }) {
-        val compact = maxHeight < 570.dp
+        val wide = maxWidth >= 620.dp && maxWidth > maxHeight * 1.18f
+        val compact = maxHeight < 680.dp
         val hero = when {
-            compact -> 116.dp
-            maxHeight < 725.dp -> 170.dp
+            wide -> minOf(maxHeight * .50f, maxWidth * .31f, 244.dp)
+            maxHeight < 570.dp -> 106.dp
+            compact -> 144.dp
+            maxHeight < 760.dp -> 172.dp
             else -> 220.dp
         }
         Canvas(Modifier.matchParentSize()) {
@@ -87,125 +93,191 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
             pool(.96f - .84f * journey, .51f - .18f * journey, Color(0xFF75CEFF), strength * .78f)
             pool(.17f + .63f * journey, .88f, wash, strength * .52f)
         }
-        Column(Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.safeDrawing)
-            .widthIn(max = 510.dp).fillMaxSize().padding(horizontal = 21.dp).graphicsLayer {
+        val safe = Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.safeDrawing)
+            .widthIn(max = if (wide) 902.dp else 510.dp).fillMaxSize()
+            .padding(horizontal = if (wide) 28.dp else 21.dp).graphicsLayer {
                 translationY = -depart.value * 22.dp.toPx()
-            }, horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).graphicsLayer {
-                alpha = SafariMotion.smooth((intro.value - .12f) / .42f)
-            }) {
-                if (step > 0) GlyphButton(SafariIcons.Back, "上一步", Modifier.align(Alignment.CenterStart)
-                    .testTag("welcome_back").rabGlass(CircleShape, 1.dp), size = 19.dp, onClick = ::back)
-                if (step == 0) TextButton(onClick = finish, modifier = Modifier.align(Alignment.CenterEnd)
-                    .testTag("welcome_skip")) { Text("跳过", fontSize = 16.sp, color = colors.onSurfaceVariant) }
             }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Box(Modifier.size(hero).graphicsLayer {
-                    val p = SafariMotion.travel.transform((intro.value / .87f).coerceIn(0f, 1f))
-                    translationY = (1f - p) * size.height * .54f
-                    scaleX = (1f - .22f * (1f - p) - .22f * depart.value) *
-                        (1f - .12f * (1f - kotlin.math.abs(position.value - 1f)))
-                    scaleY = scaleX
-                }, contentAlignment = Alignment.Center) {
-                    CompassDial(intro.asState(), position, accent)
-                    val tile = RoundedCornerShape(27)
-                    Box(Modifier.fillMaxSize(.56f).shadow(17.dp, tile, clip = false,
-                        ambientColor = accent.value, spotColor = accent.value).clip(tile).testTag("welcome_logo")) {
-                        // The source is an opaque square with a black matte. Crop in the view only.
-                        Image(painterResource(R.drawable.rab_logo), null, Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = 1.19f
-                            scaleY = scaleX
-                        })
-                        Box(Modifier.matchParentSize().border(1.dp, Color.White.copy(.76f), tile))
-                    }
+        // Keep the last button in one spot. A quick second tap on Next must
+        // never launch a system role prompt while its new label is fading in.
+        val controls: @Composable () -> Unit = {
+            WelcomeActions(step, role, accent, intro.asState(), depart, compact, position,
+                advance = { if (step < 2) step++ }, finish = finish)
+        }
+        val body: @Composable () -> Unit = {
+            WelcomeBody(step, compact, rgb, choose, customize, intro.asState(), role)
+        }
+        if (wide) {
+            Row(safe, verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                Box(Modifier.weight(.42f).fillMaxHeight()) {
+                    WelcomeLogo(hero, intro.asState(), position, depart, accent, Modifier.align(Alignment.Center))
+                    WelcomeNavigation(step, intro.asState(), ::back, finish, Modifier.align(Alignment.TopCenter))
                 }
-                AnimatedContent(step, modifier = Modifier.fillMaxWidth().graphicsLayer {
-                    val reveal = SafariMotion.smooth((intro.value - .19f) / .53f)
-                    alpha = reveal
-                    translationY = (1f - reveal) * 26.dp.toPx()
-                }, contentAlignment = Alignment.TopCenter, transitionSpec = {
-                    val sign = if (targetState > initialState) 1 else -1
-                    val arrival = slideInHorizontally(tween(400, 45, SafariMotion.settle)) { it * sign / 5 } +
-                        fadeIn(tween(245, delayMillis = 100))
-                    val departure = slideOutHorizontally(tween(220, easing = SafariMotion.edit)) { -it * sign / 6 } +
-                        fadeOut(tween(145))
-                    (arrival togetherWith departure).using(SizeTransform(clip = false) { _, _ ->
-                        tween(465, easing = SafariMotion.travel)
-                    })
-                }, label = "welcome page") { target ->
-                    Column(Modifier.fillMaxWidth().blockWhen(target != step).padding(vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        val title = when (target) {
-                            0 -> "欢迎使用 Rab"
-                            1 -> "选择主题色"
-                            else -> if (role.isDefault) "一切就绪" else "用 Rab 打开链接"
-                        }
-                        Text(title, Modifier.testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
-                            color = colors.onBackground, fontSize = if (compact) 26.sp else 32.sp, lineHeight = 40.sp,
-                            letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                        val subtitle = when (target) {
-                            0 -> "轻点地址栏，开始探索。\n双指捏拢，查看所有标签页。"
-                            1 -> "选一个喜欢的颜色，随时可以在“更多”里更改。"
-                            else -> when {
-                                role.isDefault -> "Rab 已是你的默认浏览器。"
-                                role.unavailable -> "请在系统设置的默认应用中选择 Rab，\n也可以稍后再设置。"
-                                else -> "设为默认浏览器后，其他应用中的网页链接\n会直接在 Rab 中打开。"
-                            }
-                        }
-                        Text(subtitle, modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
-                            color = colors.onSurfaceVariant, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
-                        if (target == 1) RabPalette(rgb, choose, Modifier.widthIn(max = 382.dp).padding(top = 10.dp)
-                            .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true))
+                Column(Modifier.weight(.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        body()
                     }
+                    controls()
                 }
             }
-            Column(Modifier.widthIn(max = 370.dp).fillMaxWidth().graphicsLayer {
-                val t = SafariMotion.smooth((intro.value - .32f) / .55f)
-                alpha = t
-                translationY = (1f - t) * 22.dp.toPx() + depart.value * 46.dp.toPx()
-            }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Canvas(Modifier.padding(vertical = if (compact) 6.dp else 19.dp).size(48.dp, 6.dp)
-                    .semantics { contentDescription = "第 " + (step + 1) + " 步，共 3 步" }) {
-                    repeat(3) { i ->
-                        drawCircle(colors.onSurface.copy(.19f), size.height / 2f, Offset((8 + 16 * i).dp.toPx(), center.y))
-                    }
-                    val cursor = Offset((8f + 16f * position.value).dp.toPx(), center.y)
-                    drawLine(accent.value, cursor - Offset(3.dp.toPx(), 0f), cursor + Offset(3.dp.toPx(), 0f),
-                        size.height, cap = StrokeCap.Round)
+        } else {
+            Column(safe, horizontalAlignment = Alignment.CenterHorizontally) {
+                WelcomeNavigation(step, intro.asState(), ::back, finish)
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    WelcomeLogo(hero, intro.asState(), position, depart, accent)
+                    body()
                 }
-                val ask = step == 2 && !role.isDefault && !role.unavailable
-                val action = when {
-                    step == 0 -> "继续"
-                    step == 1 -> "下一步"
-                    ask -> "设为默认浏览器"
-                    else -> "开始浏览"
+                controls()
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeNavigation(step: Int, intro: State<Float>, back: () -> Unit, finish: () -> Unit,
+    modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.fillMaxWidth().heightIn(min = 52.dp).graphicsLayer {
+        alpha = SafariMotion.smooth((intro.value - .12f) / .42f)
+    }) {
+        AnimatedVisibility(step > 0, Modifier.align(Alignment.CenterStart).blockWhen(step == 0),
+            enter = fadeIn(tween(185)), exit = fadeOut(tween(130))) {
+            GlyphButton(SafariIcons.Back, "上一步", Modifier.testTag("welcome_back").rabGlass(CircleShape, 1.dp),
+                size = 19.dp, onClick = back)
+        }
+        AnimatedVisibility(step == 0, Modifier.align(Alignment.CenterEnd).blockWhen(step != 0),
+            enter = fadeIn(tween(185)), exit = fadeOut(tween(130))) {
+            TextButton(onClick = finish, modifier = Modifier.testTag("welcome_skip")) {
+                Text("跳过", fontSize = 16.sp, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, depart: State<Float>,
+    accent: State<Color>, modifier: Modifier = Modifier) {
+    Box(modifier.size(hero).graphicsLayer {
+        val p = SafariMotion.travel.transform((intro.value / .87f).coerceIn(0f, 1f))
+        translationY = (1f - p) * size.height * .54f
+        scaleX = (1f - .22f * (1f - p) - .22f * depart.value) *
+            (1f - .12f * (1f - kotlin.math.abs(position.value - 1f)))
+        scaleY = scaleX
+    }, contentAlignment = Alignment.Center) {
+        CompassDial(intro, position, accent)
+        val tile = RoundedCornerShape(27)
+        Box(Modifier.fillMaxSize(.56f).shadow(17.dp, tile, clip = false,
+            ambientColor = accent.value, spotColor = accent.value).clip(tile).testTag("welcome_logo")) {
+            // The source is an opaque square with a black matte. Crop in the view only.
+            Image(painterResource(R.drawable.rab_logo), null, Modifier.fillMaxSize().graphicsLayer {
+                scaleX = 1.19f
+                scaleY = scaleX
+            })
+            Box(Modifier.matchParentSize().border(1.dp, Color.White.copy(.76f), tile))
+        }
+    }
+}
+
+@Composable
+private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> Unit, customize: () -> Unit,
+    intro: State<Float>, role: RabBrowserRole) {
+    val colors = MaterialTheme.colorScheme
+    AnimatedContent(step, modifier = Modifier.fillMaxWidth().graphicsLayer {
+        val reveal = SafariMotion.smooth((intro.value - .19f) / .53f)
+        alpha = reveal
+        translationY = (1f - reveal) * 26.dp.toPx()
+    }, contentAlignment = Alignment.TopCenter, transitionSpec = {
+        val sign = if (targetState > initialState) 1 else -1
+        val arrival = slideInHorizontally(tween(400, 45, SafariMotion.settle)) { it * sign / 5 } +
+            fadeIn(tween(245, delayMillis = 100))
+        val departure = slideOutHorizontally(tween(220, easing = SafariMotion.edit)) { -it * sign / 6 } +
+            fadeOut(tween(145))
+        (arrival togetherWith departure).using(SizeTransform(clip = false) { _, _ ->
+            tween(465, easing = SafariMotion.travel)
+        })
+    }, label = "welcome page") { target ->
+        Column(Modifier.fillMaxWidth().blockWhen(target != step).padding(vertical = if (compact) 5.dp else 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            val title = when (target) {
+                0 -> "欢迎使用 Rab"
+                1 -> "选择主题色"
+                else -> if (role.isDefault) "一切就绪" else "用 Rab 打开链接"
+            }
+            Text(title, Modifier.testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                color = colors.onBackground, fontSize = if (compact) 26.sp else 32.sp, lineHeight = if (compact) 32.sp else 40.sp,
+                letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            val subtitle = when (target) {
+                0 -> "轻点地址栏，开始探索。\n双指捏拢，查看所有标签页。"
+                1 -> "以后也可以在“更多”里更改。"
+                else -> when {
+                    role.isDefault -> "Rab 已是你的默认浏览器。"
+                    role.unavailable -> "请在系统设置的默认应用中选择 Rab，\n也可以稍后再设置。"
+                    else -> "设为默认后，其他应用中的网页链接\n会在 Rab 中打开。"
                 }
-                val tag = when {
-                    step < 2 -> "welcome_next"
-                    ask -> "welcome_default"
-                    else -> "welcome_finish"
-                }
-                Button(onClick = {
-                    when {
-                        step < 2 -> step++
-                        ask -> role.request()
-                        else -> finish()
-                    }
-                }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
-                    .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.44f), Color.Transparent)), CircleShape),
-                    enabled = !role.pending, shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent.value)) {
-                    AnimatedContent(action, transitionSpec = { fadeIn(tween(155, 75)) togetherWith fadeOut(tween(95)) },
-                        label = "welcome action") { text ->
-                        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                    }
-                }
-                Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 10.dp else 56.dp), contentAlignment = Alignment.Center) {
-                    if (ask) TextButton(onClick = finish, enabled = !role.pending, modifier = Modifier.testTag("welcome_later")) {
-                        Text("暂不设置，开始浏览", color = colors.onSurfaceVariant, fontSize = 15.sp)
-                    }
-                }
+            }
+            Text(subtitle, modifier = Modifier.padding(horizontal = 6.dp, vertical = if (compact) 5.dp else 12.dp),
+                color = colors.onSurfaceVariant, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
+            if (target == 1) RabPalette(rgb, choose, customize, Modifier.widthIn(max = 382.dp).padding(top = if (compact) 2.dp else 10.dp)
+                .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true))
+        }
+    }
+}
+
+@Composable
+private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>, intro: State<Float>,
+    depart: State<Float>, compact: Boolean, position: State<Float>, advance: () -> Unit, finish: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.widthIn(max = 370.dp).fillMaxWidth().graphicsLayer {
+        val t = SafariMotion.smooth((intro.value - .32f) / .55f)
+        alpha = t
+        translationY = (1f - t) * 22.dp.toPx() + depart.value * 46.dp.toPx()
+    }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.padding(vertical = if (compact) 6.dp else 19.dp).size(48.dp, 6.dp)
+            .semantics { contentDescription = "第 " + (step + 1) + " 步，共 3 步" }) {
+            repeat(3) { i ->
+                drawCircle(colors.onSurface.copy(.19f), size.height / 2f, Offset((8 + 16 * i).dp.toPx(), center.y))
+            }
+            val cursor = Offset((8f + 16f * position.value).dp.toPx(), center.y)
+            drawLine(accent.value, cursor - Offset(3.dp.toPx(), 0f), cursor + Offset(3.dp.toPx(), 0f),
+                size.height, cap = StrokeCap.Round)
+        }
+        val ask = step == 2 && !role.isDefault && !role.unavailable
+        val action = when {
+            step == 0 -> "继续"
+            step == 1 -> "下一步"
+            ask -> "设为默认浏览器"
+            else -> "开始浏览"
+        }
+        val tag = when {
+            step < 2 -> "welcome_next"
+            ask -> "welcome_default"
+            else -> "welcome_finish"
+        }
+        Button(onClick = {
+            when {
+                position.value != step.toFloat() || intro.value < .5f -> Unit
+                step < 2 -> advance()
+                ask -> role.request()
+                else -> finish()
+            }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
+            .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.44f), Color.Transparent)), CircleShape),
+            enabled = !role.pending, shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(containerColor = accent.value)) {
+            AnimatedContent(action, transitionSpec = { fadeIn(tween(155, 75)) togetherWith fadeOut(tween(95)) },
+                label = "welcome action") { text ->
+                Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            }
+        }
+        val later = animateFloatAsState(if (ask) 1f else 0f,
+            tween(if (ask) 190 else 110, delayMillis = if (ask) 115 else 0), label = "skip default browser")
+        Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 56.dp), contentAlignment = Alignment.Center) {
+            if (ask || later.value > 0f) TextButton(onClick = finish, enabled = !role.pending,
+                modifier = Modifier.blockWhen(!ask).graphicsLayer { alpha = later.value }.testTag("welcome_later")) {
+                Text("暂不设置，开始浏览", color = colors.onSurfaceVariant, fontSize = 15.sp)
             }
         }
     }

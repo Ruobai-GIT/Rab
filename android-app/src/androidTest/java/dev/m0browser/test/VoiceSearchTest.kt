@@ -209,6 +209,10 @@ class VoiceSearchTest {
         assertEquals(VoiceStatus.Unavailable, input.status.value)
         assertEquals(1, localAttempts)
         assertEquals(3, closed)
+        // VoiceSearch consumes Unavailable before opening the keyboard. A later
+        // press of the microphone starts a new request from Idle.
+        input.cancel()
+        assertEquals(VoiceStatus.Idle, input.status.value)
         val onlyLocal = VoiceInput({ null }, findOnDevice = { localAttempts++; provider }) { fail("unexpected result") }
         onlyLocal.launch { throw ActivityNotFoundException() }
         assertEquals(VoiceStatus.Permission, onlyLocal.status.value)
@@ -221,8 +225,11 @@ class VoiceSearchTest {
         assertEquals(2, localAttempts)
         assertEquals(4, closed)
         start()
+        assertEquals(VoiceStatus.Preparing, input.status.value)
+        assertEquals(5, callbacks.size)
         callbacks.last().onError(SpeechRecognizer.ERROR_NETWORK)
         assertEquals(3, localAttempts)
+        assertEquals(6, callbacks.size)
         callbacks.last().onError(SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
         assertEquals(VoiceStatus.Network, input.status.value)
         assertEquals(3, localAttempts)

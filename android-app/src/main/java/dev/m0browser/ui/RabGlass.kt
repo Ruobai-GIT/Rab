@@ -73,10 +73,10 @@ internal fun Modifier.rabGlass(shape: Shape, elevation: Dp = 0.dp, blurred: Bool
         else -> Color(0xFFFCFCFF)
     }
     // Keep the glass lightness near the palette's contrast reference on a black or white page.
-    val opacity = if (!blurred) .965f else if (dark) .875f else .935f
-    val highlight = if (dark) .080f else .44f
+    val opacity = if (!blurred) .955f else if (dark) .815f else .865f
+    val highlight = if (dark) .095f else .44f
     val sheen = Brush.linearGradient(0f to Color.White.copy(highlight), .32f to Color.Transparent,
-        .78f to colors.primary.copy(if (dark) .030f else .016f), 1f to Color.White.copy(highlight * .38f))
+        .78f to colors.primary.copy(if (dark) .044f else .028f), 1f to Color.White.copy(highlight * .38f))
     val rim = Brush.verticalGradient(listOf(Color.White.copy(if (dark) .34f else .98f),
         Color.White.copy(.10f), if (dark) Color.White.copy(.16f) else colors.onSurface.copy(.11f)))
     return shadow(elevation, shape, clip = false).clip(shape).background(tint.copy(opacity))

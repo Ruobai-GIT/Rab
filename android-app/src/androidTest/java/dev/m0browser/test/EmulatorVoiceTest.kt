@@ -12,11 +12,10 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.compose.ui.graphics.asAndroidBitmap
+import android.view.inspector.WindowInspector
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -34,6 +33,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** API 35 emulator only. Exercise the system permission controller, service binding and result delivery. */
 @RunWith(AndroidJUnit4::class)
@@ -102,7 +103,31 @@ class EmulatorVoiceTest {
             fun keyboardVisible() = main {
                 rule.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
             }
-            fun capture(name: String, image: Bitmap) {
+            fun capture(name: String, dialog: Boolean = false) {
+                // A permission result, Compose dialog and IME use different surfaces.
+                // Wait for the right window and its rendered frame before capturing
+                // the whole display. PixelCopy of the moving address bar can time out.
+                rule.waitForIdle()
+                M0TestSupport.waitUntil("focused window for $name", 10_000L) {
+                    main {
+                        val hostView = rule.activity.window.decorView
+                        WindowInspector.getGlobalWindowViews().any {
+                            it.hasWindowFocus() && it.isShown && (it !== hostView) == dialog
+                        }
+                    }
+                }
+                val committed = CountDownLatch(1)
+                main {
+                    val decor = WindowInspector.getGlobalWindowViews().first { it.hasWindowFocus() && it.isShown }
+                    check((decor !== rule.activity.window.decorView) == dialog)
+                    check(host.currentSnapshot().tabs.none { it.mode == 1u })
+                    decor.viewTreeObserver.registerFrameCommitCallback {
+                        decor.postOnAnimation { decor.postOnAnimation { committed.countDown() } }
+                    }
+                    decor.invalidate()
+                }
+                assertTrue("Frame for $name", committed.await(10, TimeUnit.SECONDS))
+                val image = requireNotNull(ui.takeScreenshot())
                 try {
                     File(reports, "$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                 } finally { image.recycle() }
@@ -110,7 +135,8 @@ class EmulatorVoiceTest {
             rule.onNodeWithTag("voice_search").performTouchInput { click() }
             permission("deny", granted = false, attempt = 1)
             rule.onNodeWithTag("voice_keyboard").assertIsDisplayed()
-            capture("voice-denied", requireNotNull(ui.takeScreenshot()))
+            rule.onNodeWithTag("voice_dialog").assertIsDisplayed()
+            capture("voice-denied", dialog = true)
             rule.onNodeWithTag("voice_action").assertTextEquals("重试").performClick()
             permission("allow_foreground_only", granted = true, attempt = 2)
             rule.waitUntil(20_000L) { rule.onAllNodesWithTag("address_go").fetchSemanticsNodes().size == 1 }
@@ -119,7 +145,8 @@ class EmulatorVoiceTest {
             val snapshot = main { host.currentSnapshot() }
             assertEquals(tab, snapshot.selectedTabId)
             assertTrue(snapshot.tabs.single { it.tabId == tab }.let { it.confirmedUrl.isEmpty() && !it.loading })
-            capture("voice-draft", rule.onNodeWithTag("floating_bar").captureToImage().asAndroidBitmap())
+            rule.onNodeWithTag("floating_bar").assertIsDisplayed()
+            capture("voice-draft")
             rule.onNodeWithTag("cancel_edit").performClick()
             rule.waitUntil(10_000L) { !keyboardVisible() }
             rule.awaitAddressControl("voice_search")
@@ -137,7 +164,8 @@ class EmulatorVoiceTest {
             val fallback = main { host.currentSnapshot() }
             assertEquals(tab, fallback.selectedTabId)
             assertTrue(fallback.tabs.single { it.tabId == tab }.let { it.confirmedUrl.isEmpty() && !it.loading })
-            capture("voice-keyboard", requireNotNull(ui.takeScreenshot()))
+            capture("voice-keyboard")
+            assertTrue(keyboardVisible())
             rule.onNodeWithTag("cancel_edit").performClick()
             rule.waitUntil(10_000L) { !keyboardVisible() }
             instrumentation.sendStatus(0, Bundle().apply {

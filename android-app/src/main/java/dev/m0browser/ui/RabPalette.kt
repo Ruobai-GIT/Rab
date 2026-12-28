@@ -4,6 +4,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -19,11 +22,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -33,8 +38,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlin.math.roundToInt
 import android.graphics.Color as AndroidColor
 
 internal val RabViolet = 0xFF6941EB.toInt()
@@ -49,8 +56,7 @@ private val spectrum = (0..12).map { Color.hsv(it * 30f, .8f, .98f) }
 
 /** Both the first run and the menu edit the same opaque RGB value. */
 @Composable
-internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, modifier: Modifier = Modifier) {
-    var adjusting by rememberSaveable { mutableStateOf(false) }
+internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, customize: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
         Row(Modifier.selectableGroup().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -75,7 +81,7 @@ internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, modifier: Modifier = Mo
         }
         HorizontalDivider(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), .6.dp, colors.onSurface.copy(.12f))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).testTag("accent_custom")
-            .safariTap { adjusting = true }.heightIn(min = 48.dp).padding(horizontal = 9.dp),
+            .safariTap(onClick = customize).heightIn(min = 48.dp).padding(horizontal = 9.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(28.dp).background(Brush.sweepGradient(spectrum), CircleShape).padding(4.dp)
                 .background(colors.surface, CircleShape).padding(2.dp).background(Color(rgb), CircleShape))
@@ -84,14 +90,51 @@ internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, modifier: Modifier = Mo
             Icon(SafariIcons.Forward, null, Modifier.size(14.dp), colors.onSurfaceVariant)
         }
     }
-    if (adjusting) ColorMixer(rgb, onDismiss = { adjusting = false }) { value ->
-        choose(value)
-        adjusting = false
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColorChannel(index: Int, label: String, channels: FloatArray, onChange: (Float) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val input = remember { MutableInteractionSource() }
+    val dragged by input.collectIsDraggedAsState()
+    val pressed by input.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed || dragged) 1.15f else 1f,
+        spring(dampingRatio = .78f, stiffness = 680f), label = "color handle")
+    val number = channels[index]
+    val range = if (index == 0) 360f else 1f
+    val shades = when (index) {
+        0 -> spectrum
+        1 -> listOf(Color.White, Color.hsv(channels[0], 1f, 1f))
+        else -> listOf(Color.Black, Color.hsv(channels[0], channels[1], 1f))
     }
+    val sample = when (index) {
+        0 -> Color.hsv(number, .8f, .98f)
+        1 -> Color.hsv(channels[0], number, 1f)
+        else -> Color.hsv(channels[0], channels[1], number)
+    }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = colors.onSurfaceVariant, fontSize = 14.sp)
+        Text(if (index == 0) "${number.roundToInt()}°" else "${(number * 100).roundToInt()}%",
+            color = colors.onSurfaceVariant, fontSize = 14.sp)
+    }
+    Slider(value = number, onValueChange = onChange, valueRange = 0f..range, interactionSource = input,
+        modifier = Modifier.fillMaxWidth().testTag("accent_slider_" + index).semantics { contentDescription = label },
+        thumb = {
+            Box(Modifier.size(27.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
+                .shadow(4.dp, CircleShape).background(Color.White, CircleShape)
+                .border(.6.dp, Color.Black.copy(.13f), CircleShape).padding(3.dp)
+                .background(sample, CircleShape).border(.6.dp, Color.Black.copy(.10f), CircleShape))
+        }, track = {
+            Box(Modifier.fillMaxWidth().height(13.dp)
+                .background(Brush.horizontalGradient(if (rtl) shades.asReversed() else shades), CircleShape)
+                .border(.6.dp, colors.onSurface.copy(.09f), CircleShape))
+        })
 }
 
 @Composable
-private fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
+internal fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
     var channels by rememberSaveable { mutableStateOf(FloatArray(3).also { AndroidColor.colorToHSV(original, it) }) }
     var code by rememberSaveable { mutableStateOf(hex(original)) }
     val valid = code.length == 6
@@ -122,24 +165,9 @@ private fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> U
                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
             }
             listOf("色相", "饱和度", "亮度").forEachIndexed { i, label ->
-                val range = if (i == 0) 360f else 1f
-                val shades = when (i) {
-                    0 -> spectrum
-                    1 -> listOf(Color.White, Color.hsv(channels[0], 1f, 1f))
-                    else -> listOf(Color.Black, Color.hsv(channels[0], channels[1], 1f))
-                }
-                Text(label, color = colors.onSurfaceVariant, fontSize = 14.sp)
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp).height(12.dp)
-                        .background(Brush.horizontalGradient(shades), CircleShape))
-                    Slider(value = channels[i], onValueChange = { number ->
-                        channels = channels.copyOf().apply { this[i] = number }
-                        code = hex(AndroidColor.HSVToColor(channels))
-                    }, valueRange = 0f..range, modifier = Modifier.testTag("accent_slider_" + i)
-                        .semantics { contentDescription = label }, colors = SliderDefaults.colors(
-                            activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent,
-                            inactiveTickColor = Color.Transparent, activeTickColor = Color.Transparent,
-                            thumbColor = colors.onSurface))
+                ColorChannel(i, label, channels) { number ->
+                    channels = channels.copyOf().apply { this[i] = number }
+                    code = hex(AndroidColor.HSVToColor(channels))
                 }
             }
         }
@@ -153,7 +181,7 @@ private fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> U
 }
 
 @Composable
-internal fun RabPaletteDialog(rgb: Int, preview: (Int) -> Unit, cancel: () -> Unit, save: () -> Unit) {
+internal fun RabPaletteDialog(rgb: Int, preview: (Int) -> Unit, customize: () -> Unit, cancel: () -> Unit, save: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     RabGlassDialog(cancel, Modifier.testTag("palette_dialog")) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) {
@@ -161,7 +189,7 @@ internal fun RabPaletteDialog(rgb: Int, preview: (Int) -> Unit, cancel: () -> Un
                 Text("主题色", Modifier.weight(1f).semantics { heading() }, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 TextButton(onClick = { preview(RabViolet) }, modifier = Modifier.testTag("accent_reset")) { Text("恢复默认") }
             }
-            RabPalette(rgb, preview)
+            RabPalette(rgb, preview, customize)
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(onClick = cancel, modifier = Modifier.weight(1f).testTag("palette_cancel")) { Text("取消") }
                 Button(onClick = save, modifier = Modifier.weight(1f).testTag("palette_save")) {

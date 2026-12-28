@@ -101,9 +101,9 @@ internal fun WideTabStrip(state: BrowserUiState, model: BrowserViewModel, sectio
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             state.tabs.filter { it.mode == mode }.forEach { tab ->
                 val shape = RoundedCornerShape(14.dp)
-                val fill by animateColorAsState(if (tab.isSelected) colors.surface else colors.surfaceVariant,
+                val fill by animateColorAsState(if (tab.isSelected) colors.primary.copy(.095f) else Color.Transparent,
                     tween(180), label = "active tab")
-                Box(Modifier.widthIn(100.dp, 192.dp).clip(shape).background(fill)
+                Box(Modifier.widthIn(100.dp, 192.dp).rabGlass(shape).background(fill)
                     .safariTap { model.selectTab(tab.tabId) }.heightIn(min = 44.dp).padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center) {
                     Text(sections.title(tab),

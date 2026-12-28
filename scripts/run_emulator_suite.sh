@@ -307,19 +307,23 @@ run_class() {
     echo "FAILED class $cls (exit=$rc)"
     require_device_after_failure "$cls"
     save_failure_context "$cls"
-    # This system image occasionally kills a WebView renderer in ART's metrics
-    # thread during T03. Preserve the evidence and run BOTH methods from scratch
-    # once. All other errors (including isolation failures) remain fatal.
+    # Only retry a proven WebView 133 / ART metrics renderer death. Keep the
+    # first failure and require every method in the affected class to pass.
     local first=test-results/webview-metrics-first-attempt
     if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k && "$rc" == 0 &&
-          "$cls" == StorageAndNetworkBoundaryTest && ! -e "$first" ]] &&
+          ( "$cls" == StorageAndNetworkBoundaryTest || "$cls" == BrowserIdentityTest ) && ! -e "$first" ]] &&
         python3 scripts/is_webview_metrics_crash.py "$log" "test-results/failure-$cls-logcat.txt"; then
       mkdir "$first"
       mv "$log" "${log%.log}-runner.txt" test-results/failure-"$cls"-* "$first/"
       echo "::warning::WebView 133 metrics renderer crash on API 36. Retrying $cls once with the original assertions."
       adb_cmd shell am force-stop dev.m0browser
       run_class "$cls" "$@"
-      if ! grep -q '^OK (2 tests)' "$log" || ! grep -q '"t03_extended_report"' "$log" ||
+      if [[ "$cls" == BrowserIdentityTest ]]; then
+        if ! grep -q '^OK (4 tests)' "$log" || ! grep -q 'backgroundDraftPreserved=true desktop=true' "$log" ||
+            ! grep -q 'backgroundDraftPreserved=true desktop=false' "$log"; then
+          record_failure "incomplete $cls after WebView renderer crash"
+        fi
+      elif ! grep -q '^OK (2 tests)' "$log" || ! grep -q '"t03_extended_report"' "$log" ||
           ! grep -q '"a14_network_report"' "$log"; then
         record_failure "incomplete $cls after WebView renderer crash"
       fi
