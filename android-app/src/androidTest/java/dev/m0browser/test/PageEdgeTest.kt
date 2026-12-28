@@ -74,6 +74,17 @@ class PageEdgeTest {
             M0TestSupport.evalJsBlocking(host, tab, "document.body.style.background='#141e2b';document.body.style.color='#fff'")
             M0TestSupport.awaitDraw(view)
             inspectEdge(bottom, "dark")
+            // News pages can end halfway through a photo card. None of the
+            // old vertical median samples is free of image detail in this case.
+            M0TestSupport.evalJsBlocking(host, tab, """
+                document.body.style='margin:0;background:#603a28';
+                document.body.innerHTML='<div style="position:fixed;bottom:0;left:3vw;right:3vw;height:34vw;'+
+                    'background:white;border-radius:2vw 2vw 0 0"><div style="position:absolute;bottom:0;left:4vw;'+
+                    'width:45vw;height:24vw;background:repeating-linear-gradient(90deg,#324053 0 3vw,'+
+                    '#fac386 3vw 6vw,#244c87 6vw 9vw,#edd5bc 9vw 13vw)"></div></div>';
+            """.trimIndent())
+            M0TestSupport.awaitDraw(view)
+            inspectEdge(bottom, "news")
         } finally {
             rule.runOnIdle { host.closeTab(tab) }
         }
@@ -93,7 +104,8 @@ class PageEdgeTest {
                 }
             }
             // Sample the exposed page under the controls, clear of the glass and its shadows.
-            val xRange = bitmap.width / 4 until 3 * bitmap.width / 4
+            val xRange = if (theme == "news") bitmap.width / 100 until bitmap.width * 99 / 100
+                else bitmap.width / 4 until 3 * bitmap.width / 4
             fun contrast(y: Int) = xRange.maxOf { x ->
                 abs(Color.green(bitmap.getPixel(x, y)) - Color.green(bitmap.getPixel(x - 1, y)))
             }
@@ -104,7 +116,7 @@ class PageEdgeTest {
             assertTrue("$theme streaks at the navigation edge (contrast=$edge)", edge < 12)
             // A soft streak can pass the adjacent-pixel check while remaining
             // visible across the full height of the exposed navigation inset.
-            val background = bitmap.getPixel(bitmap.width * 4 / 5, bottom - 12)
+            val background = bitmap.getPixel(bitmap.width * 4 / 5, if (theme == "news") y else bottom - 12)
             val tint = xRange.maxOf { x ->
                 val pixel = bitmap.getPixel(x, y)
                 maxOf(abs(Color.red(pixel) - Color.red(background)),
@@ -112,6 +124,10 @@ class PageEdgeTest {
                     abs(Color.blue(pixel) - Color.blue(background)))
             }
             assertTrue("$theme glyph tint under controls (maximum channel deviation=$tint)", tint <= 2)
+            if (theme == "news") {
+                assertTrue("expected a soft backdrop sampled from the card", Color.red(background) in 140..245)
+                return
+            }
             // The panel starts at 14vw. Sample both sides close enough to catch a
             // blurred boundary, and the outer ends where a scroll thumb may appear.
             for (percent in listOf(2, 12, 16, 98)) {

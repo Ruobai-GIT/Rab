@@ -148,7 +148,8 @@ private fun BrowserContent(
     val menuBounds = remember { mutableStateOf(Rect.Zero) }
     val pageMenuOpen = state.panel == BrowserPanel.Page
     val scannerOpen = state.panel == BrowserPanel.Scanner
-    val pageBlocked = covered || pageMenuOpen || scannerOpen || state.panel == BrowserPanel.Identity || state.panel == BrowserPanel.Palette
+    val pageBlocked = covered || pageMenuOpen || scannerOpen || state.panel == BrowserPanel.Identity ||
+        state.panel == BrowserPanel.Palette || state.panel == BrowserPanel.Passwords || state.panel == BrowserPanel.Extensions
     val menuFocus = remember { FocusRequester() }
     var buttonFocused by remember { mutableStateOf(false) }
     var returnToButton by remember(tab?.tabId) { mutableStateOf(false) }
@@ -240,7 +241,7 @@ private fun BrowserContent(
                         Box(Modifier.matchParentSize().onGloballyPositioned {
                             viewport.value = Rect(it.positionInRoot(), it.size.toSize())
                         }.footerGesture(page?.webView, tab?.navSeq,
-                            !start && !restore && canGesture && !active && !webIme, footerRaised) {
+                            !start && !restore && canGesture && !active && !webIme, footerRaised, reservedHeight) {
                             footerRaised = it
                         }) {
                             val flight = if (session == null) Modifier else Modifier
@@ -360,6 +361,8 @@ private fun BrowserContent(
                         footerRaised = !footerRaised
                     }
                     BrowserPanel.Identity -> SafariIdentity(state.identity, model::setBrowserIdentity, model::dismissPanel)
+                    BrowserPanel.Passwords -> RabPasswords(state, model)
+                    BrowserPanel.Extensions -> RabExtensionPanel(state, model)
                     BrowserPanel.Scanner -> RabQrScanner(onDismiss = model::dismissPanel, onOpen = { url ->
                         val current = model.uiState.value
                         if (current.panel == BrowserPanel.Scanner && current.selectedTab?.tabId == tab?.tabId &&
@@ -436,7 +439,7 @@ private fun BrowserSheet(
                     StartSettings(prefs) { finish(page) }
                 }
                 BrowserPanel.Page, BrowserPanel.Identity, BrowserPanel.Scanner, BrowserPanel.Palette,
-                BrowserPanel.Welcome -> Unit // Owned by the browser and appearance layers.
+                BrowserPanel.Welcome, BrowserPanel.Passwords, BrowserPanel.Extensions -> Unit // Separate glass dialogs.
             }
         }
     }

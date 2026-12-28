@@ -98,6 +98,9 @@ class BrowserHost(
     }
 
     private val appContext: Context = context.applicationContext
+    private val formSettings = appContext.getSharedPreferences("rab_forms", Context.MODE_PRIVATE)
+    val extensions = RabExtensions(appContext)
+    val autofillEnabled get() = formSettings.getBoolean("enabled", true)
     private val fileChooserRules = FileChooserRules()
     private val savedBundles = object : LinkedHashMap<String, Pair<Long, Bundle>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, Bundle>>?): Boolean =
@@ -388,6 +391,7 @@ class BrowserHost(
                 val newBinding = bridge.beginNavigation(
                     inst.binding, input, engineId, "address_bar", url
                 )
+                (inst.webView as RabWebView).allowForms(null, cancelPrevious = true)
                 inst.binding = newBinding
                 inst.redirectUrls.clear()
                 inst.callbackTracker.onBeginNavigation(url, newBinding.navSeq.toLong())
@@ -472,7 +476,7 @@ class BrowserHost(
                 throw PrivateSessionException("invalid_private_profile_name", "拒绝绑定非法无痕 Profile 名称")
             }
             val beforeDirs = snapshotProfileDirs()
-            val webView = WebView(appContext)
+            val webView = RabWebView(appContext, privateMode = true)
             try {
                 WebViewCompat.setProfile(webView, pname)
             } catch (t: Throwable) {
@@ -509,7 +513,9 @@ class BrowserHost(
             lastStatusMessage = "当前设备目录映射无法确认，已阻止无痕页面加载以避免读取残留数据"
             throw PrivateSessionException("directory_mapping_unconfirmed", lastStatusMessage!!)
         }
-        val webView = WebView(appContext)
+        // Android binds AutofillManager to a window. This host releases its views
+        // with the Activity, including on rotation. Private tabs stay windowless for autofill.
+        val webView = RabWebView(activityRef?.get() ?: container.context, privateMode = false)
 
         return finalizeBoundWebView(webView, tab, confirmedProfileName, boundSession, initialUrl, allowRestoreUrl)
     }
@@ -625,6 +631,7 @@ class BrowserHost(
     @SuppressLint("SetJavaScriptEnabled", "WebViewClientOnReceivedSslError")
     private fun configureWebView(webView: WebView, tab: TabInfoDto) {
         val isPrivate = tab.mode == 1u
+        (webView as RabWebView).allowForms(null)
         val s = webView.settings
         s.javaScriptEnabled = true
         try { WebViewCompat.getProfile(webView).cookieManager.setAcceptThirdPartyCookies(webView, false) } catch (_: Throwable) {}
@@ -670,6 +677,48 @@ class BrowserHost(
             // No external intent, public file, or second request until a user confirms this offer.
             emitPageState(inst, "已阻止自动下载，确认后才会保存文件")
             synchronized(listeners) { listeners.toList() }.forEach { it.onDownloadRequested(inst.binding, request) }
+        }
+    }
+
+    fun setAutofillEnabled(enabled: Boolean) {
+        ensureMainThread()
+        formSettings.edit().putBoolean("enabled", enabled).apply()
+        getSelectedViewInstance()?.let { updateForms(it) }
+    }
+
+    private fun updateForms(instance: ViewInstance) {
+        val view = instance.webView as RabWebView
+        val eligible = instance.mode == 0 && autofillEnabled && !instance.destroyed &&
+            instance.lastManualError == null && !instance.sslErrorPending &&
+            instance.binding.navSeq == instance.committedSeq && view.visibility == android.view.View.VISIBLE
+        val origin = if (eligible) webOrigin(instance.lastTopUrl)?.takeIf { it == webOrigin(view.url) } else null
+        view.allowForms(origin, cancelPrevious = !autofillEnabled || instance.lastManualError != null || instance.sslErrorPending)
+    }
+
+    /** Explicit fallback for forms where the provider has not seen a submit.
+     * Android decides whether an active session has anything worth offering. */
+    fun requestFormSave(tabId: String, navSeq: ULong): Boolean {
+        ensureMainThread()
+        val inst = getSelectedViewInstance() ?: return false
+        if (!autofillEnabled || inst.tabId != tabId || inst.mode != 0 || inst.binding.navSeq != navSeq ||
+            inst.committedSeq != navSeq || inst.lastManualError != null || inst.sslErrorPending ||
+            !(inst.webView as RabWebView).acceptsForms()) return false
+        val service = activityRef?.get()?.getSystemService(android.view.autofill.AutofillManager::class.java) ?: return false
+        return runCatching {
+            if (!service.isEnabled) false else { service.commit(); true }
+        }.getOrDefault(false)
+    }
+
+    private fun applyExtensions(inst: ViewInstance, url: String?) {
+        if (inst.destroyed || inst.mode != 0) return
+        val view = inst.webView as RabWebView
+        view.extensions.apply(view, webOrigin(url), extensions.installed)
+    }
+
+    fun refreshExtensions() {
+        ensureMainThread()
+        for (inst in instances.values) {
+            if (!inst.destroyed && inst.mode == 0) applyExtensions(inst, inst.webView.url)
         }
     }
 
@@ -738,6 +787,10 @@ class BrowserHost(
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (!request.isForMainFrame && (view as RabWebView).extensions.blocks(request.url)) {
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked by Rab",
+                    mapOf("Cache-Control" to "no-store"), java.io.ByteArrayInputStream(byteArrayOf()))
+            }
             return assetLoader.shouldInterceptRequest(request.url)
         }
 
@@ -789,6 +842,8 @@ class BrowserHost(
             windowLink.cancelFor(inst.tabId)
             if (url.isNullOrBlank()) return
             if (!NavigationSecurityPolicy.isWebUrl(url)) {
+                (view as RabWebView).allowForms(null, cancelPrevious = true)
+                applyExtensions(inst, null)
                 // Non-web scheme attempt slipped through: stop and refuse to treat as secure content.
                 try { view.stopLoading() } catch (_: Throwable) {}
                 emitPageState(inst, "已拦截非网页协议加载")
@@ -810,6 +865,10 @@ class BrowserHost(
                 // Stale callback from an earlier navigation round: do not touch core or status bar.
                 return
             }
+            // WebView itself commits submitted login forms. Do not commit unrelated
+            // navigations (reload, typed URL, redirects or history traversal).
+            (view as RabWebView).allowForms(null, cancelPrevious = !NavigationSecurityPolicy.isHttps(url))
+            applyExtensions(inst, url)
             try {
                 val cbBinding = inst.binding.copy(navSeq = decision.seq.toULong())
                 val delta = bridge.applyPageEvent(cbBinding, "page_started", url, "", 0, decision.isRedirect)
@@ -836,9 +895,12 @@ class BrowserHost(
                 if (delta.activeNavSeq == inst.binding.navSeq) {
                     inst.lastTopUrl = delta.confirmedUrl.ifBlank { url }
                     inst.committedSeq = inst.binding.navSeq
+                    // HTTP errors can also render a document. Only a new navigation
+                    // clears its failure, never a late visual commit of that same page.
+                    if (inst.lastManualError != null || inst.sslErrorPending) return
                     BrowserIdentity.applyDesktopViewport(view, url)
-                    inst.lastManualError = null
-                    inst.sslErrorPending = false
+                    applyExtensions(inst, inst.lastTopUrl)
+                    updateForms(inst)
                     lastSelectedFirstPaintMs = System.currentTimeMillis() - lastSelectedLoadStartedMs
                     emitPageState(inst, NavigationSecurityPolicy.statusForNavigation(delta.confirmedUrl.ifBlank { url }, inst.navStartTopUrl))
                 }
@@ -861,6 +923,8 @@ class BrowserHost(
                     inst.lastTopUrl = topUrl
                     inst.committedSeq = inst.binding.navSeq
                     BrowserIdentity.applyDesktopViewport(view, topUrl)
+                    applyExtensions(inst, topUrl)
+                    updateForms(inst)
                     val statusText = if (delta.toastCode == "ssl_error_cancelled") {
                         "证书验证失败，已中止连接"
                     } else {
@@ -877,6 +941,7 @@ class BrowserHost(
             val u = errorRequest.url.toString()
             try {
                 if (errorRequest.isForMainFrame) {
+                    (view as RabWebView).allowForms(null, cancelPrevious = true)
                     val seq = inst.callbackTracker.resolveForUrlEvent(u, view.url)
                     val desc = error.description?.toString().orEmpty()
                     inst.lastManualError = if (error.errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE || inst.sslErrorPending) {
@@ -901,6 +966,7 @@ class BrowserHost(
             val u = request.url.toString()
             try {
                 if (request.isForMainFrame) {
+                    (view as RabWebView).allowForms(null, cancelPrevious = true)
                     val seq = inst.callbackTracker.resolveForUrlEvent(u, view.url)
                     inst.lastManualError = "服务器返回 HTTP ${errorResponse.statusCode}"
                     if (seq != null) {
@@ -921,6 +987,7 @@ class BrowserHost(
             handler.cancel()
             val inst = liveInstance(view) ?: return
             inst.sslErrorPending = true
+            (view as RabWebView).allowForms(null, cancelPrevious = true)
             try {
                 bridge.applyPageEvent(inst.binding, "ssl_error", error.url, "", error.primaryError, false)
                 inst.lastManualError = "SSL 证书错误，已中止连接"
@@ -1130,6 +1197,7 @@ class BrowserHost(
 
     private fun destroyViewForTab(tabId: String, saveBundle: Boolean) {
         val inst = instances.remove(tabId) ?: return
+        (inst.webView as RabWebView).allowForms(null, cancelPrevious = true)
         windowLink.cancelFor(tabId)
         viewInstanceByWebView.remove(inst.webView)
         if (pendingFileChooserRequestId != null &&
@@ -1186,10 +1254,13 @@ class BrowserHost(
                     val returning = inst.webView.visibility != android.view.View.VISIBLE
                     inst.webView.visibility = android.view.View.VISIBLE
                     inst.webView.bringToFront()
+                    updateForms(inst)
                     if (returning && inst.lastManualError == null && !inst.sslErrorPending) {
+                        applyExtensions(inst, inst.webView.url)
                         inst.webView.url?.let { BrowserIdentity.applyDesktopViewport(inst.webView, it) }
                     }
                 } else {
+                    (inst.webView as RabWebView).allowForms(null, cancelPrevious = true)
                     inst.webView.visibility = android.view.View.GONE
                 }
             } catch (_: Throwable) {
@@ -1225,6 +1296,7 @@ class BrowserHost(
         inst.redirectUrls.clear()
         inst.navStartTopUrl = inst.lastTopUrl
         inst.lastManualError = null
+        (view as RabWebView).allowForms(null, cancelPrevious = true)
         view.goBackOrForward(offset)
         emitPageState(inst, NavigationSecurityPolicy.statusForNavigation(target, inst.navStartTopUrl))
         return true
@@ -1296,6 +1368,7 @@ class BrowserHost(
 
     private fun handleRendererGone(view: WebView): Boolean {
         val inst = viewInstanceByWebView[view] ?: return true
+        (view as RabWebView).allowForms(null, cancelPrevious = true)
         windowLink.cancelFor(inst.tabId)
         val binding = inst.binding
         val wasSelected = bridge.snapshot().selectedTabId == inst.tabId

@@ -1597,9 +1597,9 @@ class SafariUiTest {
             touchWeb(Offset(screen.width * .02f, middle), "leftTap")
             touchWeb(Offset(screen.width * .98f, middle), "rightTap")
         }
-        fun swipePage(up: Boolean) {
+        fun swipePage(up: Boolean, from: Float = .70f) {
             val distance = Offset(0f, (if (up) -96f else 96f) * density)
-            val origin = Offset(screen.center.x, screen.height * .70f)
+            val origin = Offset(screen.center.x, screen.height * from)
             rule.onRoot().performTouchInput { swipe(origin, origin + distance, durationMillis = 340L) }
             rule.waitForIdle()
             awaitDraw(view)
@@ -1686,7 +1686,10 @@ class SafariUiTest {
         M0TestSupport.evalJsBlocking(host, tabId, "document.body.innerHTML='';window.scrollTo(0,0)")
         awaitDraw(view)
         rule.awaitAddressControl("tabs_button")
-        swipePage(true)
+        swipePage(true, from = .55f)
+        assertEquals("ordinary swipes on a short page leave the viewport alone", full, pageBottom())
+        val justAboveBar = (bar().top - 12f * density) / screen.height
+        swipePage(true, from = justAboveBar)
         assertEquals(bar().top, pageBottom().toFloat(), 2f)
         M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
@@ -1934,6 +1937,11 @@ class SafariUiTest {
             click("welcome_next")
             rule.onNodeWithTag("accent_0").assertIsSelected()
             frame("68-palette-night")
+            for (preset in listOf("accent_6", "accent_7")) {
+                rule.onNodeWithTag(preset).performScrollTo().performClick().assertIsSelected()
+                frame("68-palette-night-" + preset)
+            }
+            rule.onNodeWithTag("accent_0").performScrollTo().performClick()
             click("welcome_back")
             click("welcome_skip")
             rule.onNodeWithTag("welcome").assertDoesNotExist()

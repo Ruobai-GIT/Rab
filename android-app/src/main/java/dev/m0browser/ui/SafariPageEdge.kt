@@ -19,6 +19,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
@@ -40,7 +42,8 @@ import kotlin.math.roundToInt
  * native zoom and two-finger overview events alone. Short documents can be lifted too. */
 @Composable
 internal fun Modifier.footerGesture(
-    view: WebView?, navSeq: ULong?, enabled: Boolean, raised: Boolean, onChange: (Boolean) -> Unit,
+    view: WebView?, navSeq: ULong?, enabled: Boolean, raised: Boolean, reservedHeight: IntState,
+    onChange: (Boolean) -> Unit,
 ): Modifier {
     if (!enabled || view == null) return this
     val change by rememberUpdatedState(onChange)
@@ -53,18 +56,16 @@ internal fun Modifier.footerGesture(
             val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
             if (down.type != PointerType.Touch) return@awaitEachGesture
             val lifting = !isRaised
-            // A document with its own nested scroller can look like a one-screen page.
-            // In that case only take over a pull near the bottom of the screen.
-            if (lifting && down.position.y < size.height * .65f &&
-                !view.canScrollVertically(1) && !view.canScrollVertically(-1)) return@awaitEachGesture
-            var origin = down.position
+            // A nested news feed can have a stationary outer viewport. Never take over
+            // a normal flick in that feed, or the swipe that first reaches a long page's end.
+            // Short pages still have a deliberate edge pull and the explicit menu action.
+            if (lifting && (view.canScrollVertically(1) || (!view.canScrollVertically(-1) &&
+                    down.position.y < size.height - reservedHeight.intValue - 36.dp.toPx()))) return@awaitEachGesture
+            val origin = down.position
             while (true) {
                 val finger = awaitPointerEvent(pass).changes.singleOrNull() ?: break
                 if (!finger.pressed || finger.isConsumed || !view.isShown) break
-                if (lifting && view.canScrollVertically(1)) {
-                    origin = finger.position
-                    continue
-                }
+                if (lifting && view.canScrollVertically(1)) break
                 val delta = finger.position - origin
                 val dy = if (lifting) -delta.y else delta.y
                 if (abs(delta.x) > travel && abs(delta.x) > abs(dy)) break
@@ -135,6 +136,25 @@ internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsH
         val farMin = row(BlendMode.Darken)
         val upper = row(BlendMode.Lighten)
         val median = row(BlendMode.SrcOver)
+        // A photo or card border can span every vertical sample. Measure total
+        // horizontal variation as well. A single flat panel boundary contributes
+        // at most 255 per channel over 32 differences. A detailed edge should
+        // contribute only its mean color, never a curtain of vertical streaks.
+        val samples = row(BlendMode.SrcOver)
+        val neighbor = row(BlendMode.Difference)
+        val statistics = List(6) { row(BlendMode.SrcOver) }
+        val texture = row(BlendMode.DstIn).apply {
+            // Mean R+G+B difference of 28..36 fades from flat panels to a
+            // single frosted tint. Leave room for rounding in the reductions.
+            colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply {
+                this[3, 0] = 32f
+                this[3, 1] = 32f
+                this[3, 2] = 32f
+                this[3, 3] = 0f
+                this[3, 4] = -28f * 32f
+            })
+        }
+        val frost = row(BlendMode.SrcOver)
         onDrawWithContent {
             val extra = space()
             if (extra <= 0 || size.width < 1f || size.height < 1f) {
@@ -175,6 +195,33 @@ internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsH
                     drawLayer(middleMin)
                     drawLayer(upper)
                 }
+                samples.record(size = IntSize(33, 1)) {
+                    scale(33f / strip.width, 1f, pivot = Offset.Zero) { drawLayer(median) }
+                }
+                neighbor.record(size = IntSize(32, 1)) {
+                    translate(left = -1f) { drawLayer(samples) }
+                }
+                // Reduce two rows together: mean backdrop and mean absolute
+                // difference. The largest intermediate is just 32 × 2 pixels.
+                statistics.first().record(size = IntSize(32, 2)) {
+                    drawLayer(samples)
+                    translate(top = 1f) {
+                        drawLayer(samples)
+                        drawLayer(neighbor)
+                    }
+                }
+                for (index in 1..statistics.lastIndex) {
+                    statistics[index].record(size = IntSize(32 shr index, 2)) {
+                        scale(.5f, 1f, pivot = Offset.Zero) { drawLayer(statistics[index - 1]) }
+                    }
+                }
+                texture.record(size = IntSize(1, 1)) {
+                    translate(top = -1f) { drawLayer(statistics.last()) }
+                }
+                frost.record(size = IntSize(1, 1)) {
+                    drawLayer(statistics.last())
+                    drawLayer(texture)
+                }
                 translate(top = size.height) {
                     // Reflect a narrow strip at each end so a transient WebView scroll
                     // thumb never paints a stripe below the page. Keep the interior
@@ -190,6 +237,7 @@ internal fun Modifier.floatingPage(raised: Boolean, keyboard: Boolean, controlsH
                     clipRect(left = right, bottom = extra.toFloat()) {
                         scale(-1f, 1f, pivot = Offset(right, 0f)) { paintStrip() }
                     }
+                    scale(size.width, extra.toFloat(), pivot = Offset.Zero) { drawLayer(frost) }
                 }
             }
         }

@@ -276,6 +276,16 @@ internal fun MoreMenu(state: BrowserUiState, model: BrowserViewModel, role: RabB
     SheetAction("浏览器标识", SafariIcons.Identity, Modifier.testTag("browser_identity"), detail = state.identity.effectiveLabel) {
         afterDismiss { model.showPanel(BrowserPanel.Identity) }
     }
+    val normal = state.selectedTab?.mode == 0u
+    SheetAction("账号与密码", SafariIcons.Key, Modifier.testTag("more_passwords"), enabled = normal,
+        detail = if (!normal) "无痕停用" else if (model.autofillEnabled) "系统自动填充" else "已关闭") {
+        afterDismiss { model.showPanel(BrowserPanel.Passwords) }
+    }
+    SheetAction("浏览器插件", SafariIcons.Puzzle, Modifier.testTag("more_extensions"), enabled = normal,
+        detail = if (!normal) "无痕停用" else model.extensions?.installed?.size?.takeIf { it > 0 }?.let { "已安装 $it 个" },
+        disclose = normal) {
+        afterDismiss { model.showPanel(BrowserPanel.Extensions) }
+    }
     SheetAction(if (role.isDefault) "已设为默认浏览器" else "设为默认浏览器",
         if (role.isDefault) SafariIcons.Check else SafariIcons.Compass,
         Modifier.testTag("more_default_browser"), enabled = !role.pending && !role.isDefault) {

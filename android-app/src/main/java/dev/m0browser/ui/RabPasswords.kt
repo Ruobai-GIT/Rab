@@ -1,0 +1,97 @@
+package dev.m0browser.ui
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.view.autofill.AutofillManager
+import android.widget.Toast
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import dev.m0browser.BrowserUiState
+import dev.m0browser.BrowserViewModel
+
+@Composable
+internal fun RabSettingsDialog(title: String, tag: String, dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    RabGlassDialog(dismiss, Modifier.testTag(tag).semantics { paneTitle = title }) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f).semantics { heading() }, color = colors.onSurface,
+                fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
+            GlyphButton(SafariIcons.Close, "关闭", Modifier.testTag(tag + "_close"), size = 18.dp, onClick = dismiss)
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 5.dp), color = colors.onSurface.copy(.12f))
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+            .padding(start = 10.dp, end = 10.dp, bottom = 14.dp), content = body)
+    }
+}
+
+@Composable
+internal fun SettingsNote(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.padding(horizontal = 11.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 14.sp, lineHeight = 21.sp)
+}
+
+private fun canAutofill(context: Context) = runCatching {
+    context.getSystemService(AutofillManager::class.java)?.isEnabled == true
+}.getOrDefault(false)
+
+@Composable
+internal fun RabPasswords(state: BrowserUiState, model: BrowserViewModel) {
+    val context = LocalContext.current
+    var ready by remember { mutableStateOf(canAutofill(context)) }
+    var enabled by remember { mutableStateOf(model.autofillEnabled) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ready = canAutofill(context) }
+    val normal = state.selectedTab?.mode == 0u
+    val tab = state.activePage?.takeIf { normal && state.showSecureConnection }
+    RabSettingsDialog("账号与密码", "passwords", model::dismissPanel) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).testTag("passwords_switch")
+            .toggleable(enabled, enabled = normal, role = Role.Switch) { next ->
+                model.setAutofill(next)
+                enabled = model.autofillEnabled
+            }.heightIn(min = 54.dp).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("询问保存与自动填充", Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            Switch(enabled, onCheckedChange = null, enabled = normal)
+        }
+        SettingsNote(when {
+            !normal -> "无痕标签页始终停用此功能。"
+            !enabled -> "已在 Rab 中关闭。系统密码管理器中已有的账号和密码会保留。"
+            !ready -> "尚未检测到可用的系统自动填充服务。请在系统设置中搜索“自动填充”，然后选择你信任的密码管理器。"
+            else -> "系统自动填充已就绪。登录时，密码管理器可询问是否保存。下次点按登录框即可选择已保存的账号。"
+        }, Modifier.testTag("passwords_status"))
+        SheetAction("系统密码与自动填充设置", SafariIcons.OpenApp, Modifier.testTag("passwords_settings")) {
+            // ACTION_REQUEST_SET_AUTOFILL_SERVICE asks to enable the caller's own
+            // service. Rab does not provide one. Prefer the device's picker instead.
+            val opened = listOf("android.settings.AUTOFILL_SETTINGS", "android.settings.PASSWORDS_SETTINGS",
+                Settings.ACTION_SETTINGS).any { action ->
+                runCatching { context.startActivity(Intent(action).setPackage("com.android.settings")) }.isSuccess
+            }
+            if (!opened) Toast.makeText(context, "请打开系统设置，搜索“自动填充”", Toast.LENGTH_LONG).show()
+        }
+        if (enabled && ready && tab != null) {
+            HorizontalDivider(Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            SheetAction("请求保存本页登录信息", SafariIcons.Key, Modifier.testTag("passwords_commit")) {
+                val requested = model.requestFormSave(tab)
+                model.dismissPanel()
+                val message = if (requested) "若识别到可保存的登录信息，系统会询问你是否保存" else "本页暂时无法请求保存"
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+        SettingsNote("仅用于普通标签页的 HTTPS 网页。是否提示取决于网站表单、系统 WebView 和密码管理器。Rab 不另存密码。")
+    }
+}

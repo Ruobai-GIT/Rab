@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -53,6 +54,7 @@ internal val LocalRabAccent = compositionLocalOf { RabViolet }
 private val presets = listOf(
     "鸢尾紫" to RabViolet, "海蓝" to 0xFF1479F8.toInt(), "青绿" to 0xFF009F8C.toInt(),
     "琥珀" to 0xFFFF9D26.toInt(), "珊瑚红" to 0xFFEF4843.toInt(), "玫瑰粉" to 0xFFE84991.toInt(),
+    "纯白" to AndroidColor.WHITE, "纯黑" to AndroidColor.BLACK,
 )
 private fun hex(rgb: Int) = "%06X".format(Locale.ROOT, rgb and 0xFFFFFF)
 internal fun accentLabel(rgb: Int) = presets.firstOrNull { it.second == rgb }?.first ?: "#" + hex(rgb)
@@ -70,22 +72,30 @@ internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, customize: () -> Unit, 
         if (revealCustomSelection && placed && presets.none { it.second == rgb }) reveal.bringIntoView()
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
-        Row(Modifier.selectableGroup().fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            presets.forEachIndexed { index, (name, value) ->
-                val selected = value == rgb
-                val swatch = Color(value)
-                val scale = animateFloatAsState(if (selected) 1f else .83f,
-                    spring(dampingRatio = .74f, stiffness = 550f), label = "swatch selection")
-                Box(Modifier.weight(1f).heightIn(min = 52.dp).clip(CircleShape).testTag("accent_" + index)
-                    .semantics { contentDescription = name }
-                    .selectable(selected, role = Role.RadioButton) { choose(value) }, contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(43.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
-                        .then(if (selected) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier)
-                        .padding(4.dp).background(Brush.linearGradient(listOf(
-                            androidx.compose.ui.graphics.lerp(swatch, Color.White, .16f), swatch, swatch)), CircleShape)
-                        .border(.6.dp, Color.White.copy(.42f), CircleShape), contentAlignment = Alignment.Center) {
-                        if (selected) Icon(SafariIcons.Check, null, Modifier.size(19.dp),
-                            tint = if (swatch.luminance() > .179f) Color.Black else Color.White)
+        val screen = LocalConfiguration.current
+        val columns = if (screen.screenHeightDp < 520 && screen.screenWidthDp >= 620) 8 else 4
+        Column(Modifier.selectableGroup().fillMaxWidth()) {
+            presets.chunked(columns).forEachIndexed { row, items ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    items.forEachIndexed { column, (name, value) ->
+                        val index = row * columns + column
+                        val selected = value == rgb
+                        val swatch = Color(value)
+                        val scale = animateFloatAsState(if (selected) 1f else .83f,
+                            spring(dampingRatio = .74f, stiffness = 550f), label = "swatch selection")
+                        Box(Modifier.weight(1f).heightIn(min = 52.dp).clip(CircleShape).testTag("accent_" + index)
+                            .semantics { contentDescription = name }
+                            .selectable(selected, role = Role.RadioButton) { choose(value) }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(43.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
+                                .then(if (selected) Modifier.border(2.dp, colors.primary, CircleShape) else Modifier)
+                                .padding(4.dp).background(Brush.linearGradient(listOf(
+                                    if (value == AndroidColor.BLACK) swatch else androidx.compose.ui.graphics.lerp(swatch, Color.White, .16f),
+                                    swatch, swatch)), CircleShape)
+                                .border(1.dp, colors.onSurface.copy(.25f), CircleShape), contentAlignment = Alignment.Center) {
+                                if (selected) Icon(SafariIcons.Check, null, Modifier.size(19.dp),
+                                    tint = if (swatch.luminance() > .179f) Color.Black else Color.White)
+                            }
+                        }
                     }
                 }
             }

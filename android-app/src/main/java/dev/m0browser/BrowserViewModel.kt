@@ -44,7 +44,7 @@ class DownloadOffer(val binding: ViewBindingDto, val request: DownloadRequest) {
 
 data class ReadingEntry(val url: String, val title: String, val added: Long)
 
-enum class BrowserPanel { Page, Start, Library, Downloads, Identity, Scanner, Palette, Welcome }
+enum class BrowserPanel { Page, Start, Library, Downloads, Identity, Scanner, Palette, Welcome, Passwords, Extensions }
 
 data class BrowserUiState(
     val snapshot: BrowserSnapshotDto? = null,
@@ -104,6 +104,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     // The UI already has a snapshot. Avoid another Rust round trip on each recomposition.
     internal fun selectedView(): BrowserHost.ViewInstance? = uiState.value.snapshot?.selectedTabId?.let { host?.getViewInstance(it) }
+
+    internal val autofillEnabled get() = host?.autofillEnabled == true
+    internal fun setAutofill(enabled: Boolean) { host?.setAutofillEnabled(enabled) }
+    internal fun requestFormSave(tab: TabInfoDto): Boolean = uiState.value.activePage == tab &&
+        host?.requestFormSave(tab.tabId, tab.navSeq) == true
+    internal val extensions get() = host?.extensions
+    internal fun refreshExtensions() { host?.refreshExtensions() }
 
     private fun capturePreview() {
         val tab = uiState.value.selectedTab ?: return
@@ -505,7 +512,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { b.clearData(scope.toUInt(), includeBookmarks) }
-                if (result.siteDataCleared || scope == 2 || scope == 0) linkSettings.edit().clear().apply()
+                if (result.siteDataCleared || scope == 2 || scope == 0) {
+                    linkSettings.edit().clear().apply()
+                    extensions?.clearSites()
+                    refreshExtensions()
+                }
                 host?.reconcileAfterClearData(result.savedTabsCleared, scope == 2, result.siteDataCleared)
                 if (result.savedTabsCleared || result.siteDataCleared) previews.clear()
                 // A saved-tab clear can leave only a hidden private WebView. Stay in normal mode.

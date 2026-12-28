@@ -4,6 +4,13 @@
          fixture emits a fixed result only, never opens a microphone or sends audio. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application android:label="链接测试" android:testOnly="true">
+        <!-- Disabled by default, installed only with the instrumentation APK. -->
+        <service android:name="dev.m0browser.test.FixtureAutofillService" android:enabled="false"
+            android:label="Rab Test" android:exported="true" android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+        </service>
         <service android:name="dev.m0browser.test.FixtureRecognitionService" android:enabled="false"
             android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">
             <intent-filter>

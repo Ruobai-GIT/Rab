@@ -12,7 +12,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -25,8 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -36,14 +33,12 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.m0browser.R
 
 /** This layer remains mounted across all three steps. The dial, the pools of
  * light and the page indicator follow the same motion, including reversals. */
@@ -55,7 +50,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
     val intro = remember { Animatable(if (arrived) 1f else 0f) }
     LaunchedEffect(Unit) {
         arrived = true
-        intro.animateTo(1f, tween(860, easing = LinearEasing))
+        intro.animateTo(1f, tween(1200, easing = LinearEasing))
     }
     val depart = animateFloatAsState(if (closing) 1f else 0f, tween(340, easing = SafariMotion.edit), label = "enter browser")
     val position = animateFloatAsState(step.toFloat(), tween(465, easing = SafariMotion.travel), label = "compass position")
@@ -161,23 +156,16 @@ private fun WelcomeNavigation(step: Int, intro: State<Float>, back: () -> Unit, 
 private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, depart: State<Float>,
     accent: State<Color>, modifier: Modifier = Modifier) {
     Box(modifier.size(hero).graphicsLayer {
-        val p = SafariMotion.travel.transform((intro.value / .87f).coerceIn(0f, 1f))
-        translationY = (1f - p) * size.height * .54f
-        scaleX = (1f - .22f * (1f - p) - .22f * depart.value) *
+        // Only a small shared settling motion after the pointer docks. During
+        // the flight its screen-space path is independent of the dial reveal.
+        val pulse = SafariMotion.smooth((intro.value - .66f) / .07f) -
+            SafariMotion.smooth((intro.value - .73f) / .16f)
+        scaleX = (1f + .026f * pulse - .22f * depart.value) *
             (1f - .12f * (1f - kotlin.math.abs(position.value - 1f)))
         scaleY = scaleX
     }, contentAlignment = Alignment.Center) {
         CompassDial(intro, position, accent)
-        val tile = RoundedCornerShape(27)
-        Box(Modifier.fillMaxSize(.56f).shadow(17.dp, tile, clip = false,
-            ambientColor = accent.value, spotColor = accent.value).clip(tile).testTag("welcome_logo")) {
-            // The source is an opaque square with a black matte. Crop in the view only.
-            Image(painterResource(R.drawable.rab_logo), null, Modifier.fillMaxSize().graphicsLayer {
-                scaleX = 1.19f
-                scaleY = scaleX
-            })
-            Box(Modifier.matchParentSize().border(1.dp, Color.White.copy(.76f), tile))
-        }
+        RabFlight(intro, accent)
     }
 }
 
@@ -186,7 +174,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
     intro: State<Float>, role: RabBrowserRole) {
     val colors = MaterialTheme.colorScheme
     AnimatedContent(step, modifier = Modifier.fillMaxWidth().graphicsLayer {
-        val reveal = SafariMotion.smooth((intro.value - .19f) / .53f)
+        val reveal = SafariMotion.smooth((intro.value - .48f) / .34f)
         alpha = reveal
         translationY = (1f - reveal) * 26.dp.toPx()
     }, contentAlignment = Alignment.TopCenter, transitionSpec = {
@@ -232,7 +220,7 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
     depart: State<Float>, compact: Boolean, position: State<Float>, advance: () -> Unit, finish: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.widthIn(max = 370.dp).fillMaxWidth().graphicsLayer {
-        val t = SafariMotion.smooth((intro.value - .32f) / .55f)
+        val t = SafariMotion.smooth((intro.value - .60f) / .36f)
         alpha = t
         translationY = (1f - t) * 22.dp.toPx() + depart.value * 46.dp.toPx()
     }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -259,7 +247,7 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
         }
         Button(onClick = {
             when {
-                position.value != step.toFloat() || intro.value < .5f -> Unit
+                position.value != step.toFloat() || intro.value < .6f -> Unit
                 step < 2 -> advance()
                 ask -> role.request()
                 else -> finish()
@@ -267,7 +255,8 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
         }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
             .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.44f), Color.Transparent)), CircleShape),
             enabled = !role.pending, shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = accent.value)) {
+            colors = ButtonDefaults.buttonColors(containerColor = accent.value,
+                contentColor = if (accent.value.luminance() > .179f) Color.Black else Color.White)) {
             AnimatedContent(action, transitionSpec = { fadeIn(tween(155, 75)) togetherWith fadeOut(tween(95)) },
                 label = "welcome action") { text ->
                 Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
@@ -289,7 +278,7 @@ private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State
     Canvas(Modifier.fillMaxSize()) {
         val r = size.minDimension * .458f
         val color = tint.value
-        val t = SafariMotion.smooth((intro.value - .04f) / .80f)
+        val t = SafariMotion.smooth((intro.value - .17f) / .58f)
         drawCircle(Brush.radialGradient(listOf(color.copy(.29f * t), Color.Transparent), radius = r * 1.22f), r * 1.22f)
         drawCircle(color.copy(.21f * t), radius = r, style = Stroke(.85.dp.toPx()))
         rotate(-54f * (1f - t) + position.value * 90f) {
