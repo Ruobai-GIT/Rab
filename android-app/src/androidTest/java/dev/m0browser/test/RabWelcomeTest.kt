@@ -1,0 +1,155 @@
+package dev.m0browser.test
+
+import android.animation.ValueAnimator
+import android.app.role.RoleManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.m0browser.MainActivity
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/** Runs first, against a fresh installation on each disposable emulator. All
+ * subsequent test classes see the same completed first-run state as a user. */
+@RunWith(AndroidJUnit4::class)
+class RabWelcomeTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val app get() = M0TestSupport.context()
+    private val settings get() = app.getSharedPreferences("rab_appearance", Context.MODE_PRIVATE)
+    private val capture get() = InstrumentationRegistry.getArguments().getString("captureMotion") == "true"
+    private val reports get() = File(app.getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
+    private fun node(tag: String) = rule.onNodeWithTag(tag)
+    private fun tap(tag: String) {
+        node(tag).assertIsDisplayed().assertIsEnabled().performClick()
+        rule.waitForIdle()
+    }
+    private fun more() {
+        tap("page_menu")
+        node("menu_more").performScrollTo()
+        tap("menu_more")
+    }
+    private fun shot(name: String, target: SemanticsNodeInteraction = rule.onRoot()) {
+        if (!capture) return
+        rule.waitForIdle()
+        rule.runOnIdle {
+            check(rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+            check(rule.activity.hostForTest().currentSnapshot().tabs.none { it.mode == 1u })
+        }
+        val image = target.captureToImage().asAndroidBitmap()
+        try {
+            File(reports, "welcome-" + name + ".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally { image.recycle() }
+    }
+    private fun sample(tag: String, phase: String, duration: Int) {
+        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return tap(tag)
+        rule.mainClock.autoAdvance = false
+        try {
+            node(tag).performSemanticsAction(SemanticsActions.OnClick)
+            for (t in 32..duration step 32) {
+                rule.mainClock.advanceTimeBy(32)
+                shot(phase + "-" + t.toString().padStart(4, '0'))
+            }
+        } finally { rule.mainClock.autoAdvance = true }
+        rule.waitForIdle()
+    }
+    private fun ready() {
+        M0TestSupport.waitUntil("browser ready", 30_000) {
+            M0TestSupport.runOnMainSyncReturn { rule.activity.isRealBridgeReadyForTest() && rule.activity.hasWindowFocus() }
+        }
+        rule.waitForIdle()
+    }
+    @After fun resetAccentForNextSuite() {
+        // Isolate other test classes even if this one fails. Never runs in the production APK.
+        check(settings.edit().putBoolean("welcomed", true).remove("accent").commit())
+    }
+
+    @Test fun firstRunThemeRoleSkipAndMenuReplay() {
+        ready()
+        val manager = requireNotNull(app.getSystemService(RoleManager::class.java))
+        val held = manager.isRoleHeld(RoleManager.ROLE_BROWSER)
+        val original = rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId }
+        assertFalse(settings.getBoolean("welcomed", false))
+        node("welcome_title").assertTextEquals("欢迎使用 Rab")
+        node("welcome_logo").assertIsDisplayed()
+        node("page_menu").assertDoesNotExist()
+        shot("01-start")
+        sample("welcome_next", "02-palette", 512)
+        node("welcome_title").assertTextEquals("选择主题色")
+        node("accent_0").assertIsSelected()
+        tap("accent_2")
+        node("accent_2").assertIsSelected()
+        shot("03-green")
+        rule.activityRule.scenario.recreate()
+        ready()
+        node("accent_2").assertIsSelected()
+        tap("accent_custom")
+        node("accent_hex").performTextReplacement("F0")
+        node("mixer_apply").assertIsNotEnabled()
+        node("accent_hex").performTextReplacement("#2468AE")
+        node("mixer_apply").assertIsEnabled()
+        shot("04-mixer", node("color_mixer"))
+        tap("mixer_apply")
+        rule.onNodeWithText("#2468AE").assertIsDisplayed()
+        sample("welcome_next", "05-role", 512)
+        shot("06-role")
+        tap("welcome_back")
+        rule.onNodeWithText("#2468AE").assertIsDisplayed()
+        tap("welcome_next")
+        sample(if (held) "welcome_finish" else "welcome_later", "07-browse", 416)
+        assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))
+        assertEquals(0xFF2468AE.toInt(), settings.getInt("accent", 0))
+        assertTrue(settings.getBoolean("welcomed", false))
+        rule.activityRule.scenario.recreate()
+        ready()
+        node("welcome").assertDoesNotExist()
+        assertEquals(original, rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId })
+        tap("page_menu")
+        node("menu_more").performScrollTo()
+        shot("08-menu")
+        sample("menu_more", "09-more", 320)
+        node("more_accent").assertTextContains("#2468AE")
+        shot("10-more")
+        M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        node("menu_more").assertIsDisplayed()
+        tap("menu_more")
+        tap("more_accent")
+        tap("accent_3")
+        shot("11-preview", node("palette_dialog"))
+        tap("palette_cancel")
+        assertEquals(0xFF2468AE.toInt(), settings.getInt("accent", 0))
+        more()
+        tap("more_accent")
+        tap("accent_custom")
+        node("accent_slider_0").performSemanticsAction(SemanticsActions.SetProgress) { it(273f) }
+        node("accent_hex").performTextReplacement("FFFFFF")
+        tap("mixer_cancel")
+        rule.onNodeWithText("#2468AE").assertIsDisplayed()
+        tap("accent_reset")
+        node("accent_0").assertIsSelected()
+        tap("palette_save")
+        assertEquals(0xFF6941EB.toInt(), settings.getInt("accent", 0))
+        more()
+        node("more_welcome").performScrollTo()
+        sample("more_welcome", "12-replay", 1152)
+        node("welcome_title").assertTextEquals("欢迎使用 Rab")
+        tap("welcome_skip")
+        node("welcome").assertDoesNotExist()
+        node("page_menu").assertIsDisplayed()
+        assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+            putString("welcomeResult", "firstRun=true restored=true custom=true cancel=true roleUnchanged=true replay=true")
+        })
+    }
+}

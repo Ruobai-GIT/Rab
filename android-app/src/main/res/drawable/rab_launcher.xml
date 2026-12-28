@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep the supplied artwork intact. 80% of the 108dp layer puts the wordmark
+     within the 66dp safe circle and crops the source's outer black matte. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="10%">
+    <layer-list>
+        <item><bitmap android:src="@drawable/rab_logo" android:gravity="fill" android:filter="true" /></item>
+        <item android:drawable="@drawable/rab_rim" />
+    </layer-list>
+</inset>

@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +54,7 @@ import dev.m0browser.ui.GlyphButton
 import dev.m0browser.ui.SafariIcons
 import dev.m0browser.ui.SafariTheme
 import dev.m0browser.ui.glass
+import dev.m0browser.ui.rabGlass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -232,6 +232,7 @@ private fun ScannerLayout(finder: @Composable () -> Unit, controls: @Composable 
 
 @Composable
 private fun FinderCorners(modifier: Modifier) {
+    val accent = MaterialTheme.colorScheme.primary
     Canvas(modifier) {
         val inset = 3.dp.toPx()
         val radius = minOf(25.dp.toPx(), size.minDimension / 6)
@@ -243,7 +244,7 @@ private fun FinderCorners(modifier: Modifier) {
         }
         repeat(4) { corner ->
             rotate(corner * 90f) {
-                drawPath(line, Color(0xFF80C6FF), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(line, accent, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
             }
         }
     }
@@ -260,8 +261,7 @@ private fun ScanResult(text: String, onOpen: (String) -> Unit, onRescan: () -> U
         .verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.fillMaxWidth().background(Color.White.copy(.095f), frame)
-            .border(1.dp, Color.White.copy(.15f), frame).padding(20.dp),
+        Column(Modifier.fillMaxWidth().rabGlass(frame).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (url != null) Uri.parse(url).authority.orEmpty() else "文本",
                 fontSize = 20.sp, fontWeight = FontWeight.SemiBold)

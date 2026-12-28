@@ -124,6 +124,7 @@ internal fun SheetAction(
     enabled: Boolean = true,
     destructive: Boolean = false,
     detail: String? = null,
+    disclose: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -141,9 +142,10 @@ internal fun SheetAction(
         .background(fill).heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(21.dp).pressFeedback(source), tint)
-        Text(label, fontSize = 16.sp, color = tint)
+        Text(label, Modifier.weight(1f), fontSize = 16.sp, color = tint)
+        if (disclose) Icon(SafariIcons.Forward, null, Modifier.size(14.dp), colors.onSurfaceVariant)
         if (detail != null) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.widthIn(max = 104.dp), contentAlignment = Alignment.CenterEnd) {
                 Text(detail, color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 17.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -153,7 +155,7 @@ internal fun SheetAction(
 
 @Composable
 internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismiss: (() -> Unit) -> Unit,
-    footerRaised: Boolean, toggleFooter: () -> Unit, canAct: () -> Boolean) {
+    footerRaised: Boolean, toggleFooter: () -> Unit, onMore: () -> Unit, canAct: () -> Boolean) {
     val tab = state.selectedTab
     val url = tab?.confirmedUrl.orEmpty()
     val privateMode = tab?.mode == 1u
@@ -203,16 +205,6 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
             SheetAction(if (footerRaised) "恢复网页位置" else "显示网页底部", SafariIcons.Page,
                 Modifier.testTag("toggle_page_bottom")) { afterDismiss(toggleFooter) }
         }
-        if (!privateMode && state.activePage != null) {
-            var stay by remember(url) { mutableStateOf(model.keepLinksOnWeb(url)) }
-            SheetAction(if (stay) "已禁止此网站打开 App" else "打开 App 前询问",
-                if (stay) SafariIcons.Lock else SafariIcons.OpenApp, Modifier.testTag("site_app_links")) {
-                if (canAct()) {
-                    stay = !stay
-                    model.setKeepLinksOnWeb(url, stay)
-                }
-            }
-        }
         if (!privateMode && state.pageError == null) {
             val saved = state.readingList.any { it.url == url }
             SheetAction(if (saved) "从阅读列表移除" else "加入阅读列表", SafariIcons.Reading,
@@ -255,10 +247,7 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
         Text("电脑模式", Modifier.weight(1f), fontSize = 16.sp, color = colors.onSurface)
         Switch(checked = desktop, onCheckedChange = null)
     }
-    SheetAction("浏览器标识", SafariIcons.Identity, Modifier.testTag("browser_identity"),
-        detail = state.identity.effectiveLabel) {
-        afterDismiss { model.showPanel(BrowserPanel.Identity) }
-    }
+    SheetAction("更多", SafariIcons.More, Modifier.testTag("menu_more"), disclose = true, onClick = onMore)
     MenuDivider()
     SheetAction("新建标签页", SafariIcons.Plus, Modifier.testTag("new_normal_button")) {
         afterDismiss { model.openNewTab(false) }
@@ -266,9 +255,52 @@ internal fun PageMenu(state: BrowserUiState, model: BrowserViewModel, afterDismi
     SheetAction("新建无痕标签页", SafariIcons.Private, Modifier.testTag("new_private_button")) {
         afterDismiss { model.openNewTab(true) }
     }
-    if (privateMode) {
+}
+
+@Composable
+internal fun MoreMenu(state: BrowserUiState, model: BrowserViewModel, role: RabBrowserRole,
+    onBack: () -> Unit, afterDismiss: (() -> Unit) -> Unit, canAct: () -> Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        CompositionLocalProvider(LocalContentColor provides colors.primary) {
+            GlyphButton(SafariIcons.Back, "返回页面菜单", Modifier.testTag("more_back"), size = 19.dp, onClick = onBack)
+        }
+        Box(Modifier.weight(1f).padding(end = 48.dp), contentAlignment = Alignment.Center) {
+            Text("更多", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), .6.dp, colors.onSurface.copy(.15f))
+    SheetAction("主题色", SafariIcons.Palette, Modifier.testTag("more_accent"), detail = accentLabel(LocalRabAccent.current)) {
+        afterDismiss { model.showPanel(BrowserPanel.Palette) }
+    }
+    SheetAction("浏览器标识", SafariIcons.Identity, Modifier.testTag("browser_identity"), detail = state.identity.effectiveLabel) {
+        afterDismiss { model.showPanel(BrowserPanel.Identity) }
+    }
+    SheetAction(if (role.isDefault) "已设为默认浏览器" else "设为默认浏览器",
+        if (role.isDefault) SafariIcons.Check else SafariIcons.Compass,
+        Modifier.testTag("more_default_browser"), enabled = !role.pending && !role.isDefault) {
+        if (canAct()) role.request()
+    }
+    if (role.unavailable) Text("请在系统设置的默认应用中选择 Rab", modifier = Modifier.padding(horizontal = 14.dp),
+        fontSize = 14.sp, color = colors.onSurfaceVariant)
+    val url = state.activePage?.confirmedUrl
+    if (url != null && state.selectedTab?.mode == 0u) {
+        var stay by remember(url) { mutableStateOf(model.keepLinksOnWeb(url)) }
+        SheetAction(if (stay) "已禁止此网站打开 App" else "打开 App 前询问",
+            if (stay) SafariIcons.Lock else SafariIcons.OpenApp, Modifier.testTag("site_app_links")) {
+            if (canAct() && model.uiState.value.activePage?.confirmedUrl == url) {
+                stay = !stay
+                model.setKeepLinksOnWeb(url, stay)
+            }
+        }
+    }
+    if (state.selectedTab?.mode == 1u) {
         SheetAction("新建独立无痕会话", SafariIcons.Lock, Modifier.testTag("new_private_group")) {
             afterDismiss { model.openNewTab(true, newSessionGroup = true) }
         }
+    }
+    HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), .6.dp, colors.onSurface.copy(.15f))
+    SheetAction("查看欢迎引导", SafariIcons.Resume, Modifier.testTag("more_welcome")) {
+        afterDismiss { model.showPanel(BrowserPanel.Welcome) }
     }
 }

@@ -26,8 +26,18 @@ public final class FixtureRecognitionService extends RecognitionService {
             listener.readyForSpeech(new Bundle());
             listener.beginningOfSpeech();
         } catch (RemoteException gone) { return; }
+        // The second request on the clean CI device simulates a provider whose language
+        // pack is missing. The service can run in a fresh process after the first bind.
+        android.content.SharedPreferences sequence = getSharedPreferences("fixture", MODE_PRIVATE);
+        boolean missingLanguage = sequence.getBoolean("missing_language", false);
+        sequence.edit().putBoolean("missing_language", !missingLanguage).apply();
         // Deliver the result after the framework has verified the attribution chain.
         handler.postDelayed(() -> {
+            if (missingLanguage) {
+                try { listener.error(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE); }
+                catch (RemoteException gone) { /* The browser closed the request. */ }
+                return;
+            }
             Bundle data = new Bundle();
             data.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION,
                     new ArrayList<>(Collections.singletonList("春天的西湖")));

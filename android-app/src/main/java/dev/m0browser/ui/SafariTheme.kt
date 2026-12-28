@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 
 private val Day = lightColorScheme(
@@ -59,11 +61,48 @@ private val Night = darkColorScheme(
 
 private val WhiteStart = Day.copy(background = Color.White, surface = Color(0xFFF4F4F8))
 
-/** A white start page needs dark text even at night. Keep this palette scoped to
- * its content, including the inert preview. Browser controls use the system theme. */
+private val BlackStart = Night.copy(background = Color.Black, surface = Color(0xFF17171B))
+
+/** Keep the chosen RGB intact. Adapt its lightness for text and controls on
+ * frosted surfaces, even for black, white or very light custom accents. */
+private fun accentFor(rgb: Int, dark: Boolean): Color {
+    val background = if (dark) 0xFF414149.toInt() else 0xFFEEEFF6.toInt()
+    fun legible(candidate: Int) = ColorUtils.calculateContrast(candidate, background) >= 4.5
+    if (legible(rgb)) return Color(rgb)
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(rgb, hsl)
+    var fail = hsl[2]
+    var pass = if (dark) 1f else 0f
+    repeat(10) {
+        hsl[2] = (pass + fail) / 2f
+        if (legible(ColorUtils.HSLToColor(hsl))) pass = hsl[2] else fail = hsl[2]
+    }
+    hsl[2] = pass
+    return Color(ColorUtils.HSLToColor(hsl))
+}
+
+@Composable
+private fun ColorScheme.withRabAccent(): ColorScheme {
+    val rgb = LocalRabAccent.current
+    return remember(this, rgb) {
+        val dark = background.luminance() < .4f
+        val tint = accentFor(rgb, dark)
+        val label = if (tint.luminance() > .179f) Color.Black else Color.White
+        val subtle = androidx.compose.ui.graphics.lerp(surface, tint, if (dark) .19f else .12f)
+        copy(primary = tint, onPrimary = label, surfaceTint = tint, inversePrimary = accentFor(rgb, !dark),
+            primaryContainer = subtle, onPrimaryContainer = onSurface,
+            secondary = tint, onSecondary = label, secondaryContainer = subtle, onSecondaryContainer = onSurface)
+    }
+}
+
+/** Scope the explicit background to start content and card previews only. */
 @Composable
 internal fun StartPageTheme(wallpaper: String, content: @Composable () -> Unit) {
-    val colors = if (wallpaper == "white") WhiteStart else MaterialTheme.colorScheme
+    val colors = when (wallpaper) {
+        "white" -> WhiteStart.withRabAccent()
+        "black" -> BlackStart.withRabAccent()
+        else -> MaterialTheme.colorScheme
+    }
     MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
     }
@@ -88,8 +127,8 @@ internal fun Modifier.glass(elevation: Dp = 4.dp, focus: Float = 0f, bottom: Boo
 }
 
 @Composable
-internal fun SafariSystemBars(privateMode: Boolean, whiteStart: Boolean) {
-    val dark = privateMode || (!whiteStart && isSystemInDarkTheme())
+internal fun SafariSystemBars(privateMode: Boolean, startBackground: String? = null) {
+    val dark = privateMode || startBackground == "black" || (startBackground != "white" && isSystemInDarkTheme())
     val activity = LocalContext.current as Activity
     SideEffect {
         val insets = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -100,7 +139,7 @@ internal fun SafariSystemBars(privateMode: Boolean, whiteStart: Boolean) {
 
 @Composable
 internal fun SafariTheme(privateMode: Boolean, content: @Composable () -> Unit) {
-    val colors = if (privateMode || isSystemInDarkTheme()) Night else Day
+    val colors = (if (privateMode || isSystemInDarkTheme()) Night else Day).withRabAccent()
     MaterialTheme(colorScheme = colors) {
         CompositionLocalProvider(LocalContentColor provides colors.onSurface, content = content)
     }

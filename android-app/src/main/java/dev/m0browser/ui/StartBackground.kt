@@ -31,6 +31,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -71,7 +72,7 @@ internal class StartPreferences(context: Context) {
     // The old plain background already followed the system. Retire the lake
     // without discarding persisted document grants for a custom wallpaper.
     var wallpaper by mutableStateOf(prefs.getString("wallpaper", null)
-        ?.takeIf { it == "white" || it.startsWith("content:") } ?: "system")
+        ?.takeIf { it == "white" || it == "black" || it.startsWith("content:") } ?: "system")
     var intro by mutableStateOf(prefs.getBoolean("intro", true))
     var privacy by mutableStateOf(prefs.getBoolean("privacy", true))
 
@@ -111,20 +112,23 @@ internal fun StartSettings(prefs: StartPreferences, onDone: () -> Unit) {
             Text("编辑起始页", fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = onDone) { Text("完成", fontSize = 17.sp) }
         }
-        SettingToggle("自定起始页提示", prefs.intro) { prefs.intro = it; prefs.save() }
-        SettingToggle("个人收藏", prefs.favorites) { prefs.favorites = it; prefs.save() }
-        AnimatedVisibility(visible = prefs.favorites, modifier = Modifier.blockWhen(!prefs.favorites),
-            enter = fadeIn(tween(135)) + expandVertically(tween(200, easing = SafariMotion.settle)),
-            exit = fadeOut(tween(100)) + shrinkVertically(tween(170, easing = SafariMotion.settle))) {
-            SettingToggle("显示推荐网站", prefs.suggestions) { prefs.suggestions = it; prefs.save() }
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp)
+            .rabGlassInset(RoundedCornerShape(21.dp)).padding(horizontal = 14.dp, vertical = 4.dp)) {
+            SettingToggle("自定起始页提示", prefs.intro) { prefs.intro = it; prefs.save() }
+            SettingToggle("个人收藏", prefs.favorites) { prefs.favorites = it; prefs.save() }
+            AnimatedVisibility(visible = prefs.favorites, modifier = Modifier.blockWhen(!prefs.favorites),
+                enter = fadeIn(tween(135)) + expandVertically(tween(200, easing = SafariMotion.settle)),
+                exit = fadeOut(tween(100)) + shrinkVertically(tween(170, easing = SafariMotion.settle))) {
+                SettingToggle("显示推荐网站", prefs.suggestions) { prefs.suggestions = it; prefs.save() }
+            }
+            SettingToggle("隐私报告", prefs.privacy) { prefs.privacy = it; prefs.save() }
+            SettingToggle("经常访问", prefs.frequent) { prefs.frequent = it; prefs.save() }
+            SettingToggle("最近访问", prefs.recent) { prefs.recent = it; prefs.save() }
         }
-        SettingToggle("隐私报告", prefs.privacy) { prefs.privacy = it; prefs.save() }
-        SettingToggle("经常访问", prefs.frequent) { prefs.frequent = it; prefs.save() }
-        SettingToggle("最近访问", prefs.recent) { prefs.recent = it; prefs.save() }
         Text("背景", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 16.dp))
         Row(Modifier.fillMaxWidth().testTag("background_options").selectableGroup().padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("white" to "纯白", "system" to "跟随系统", "photo" to "选取照片").forEach { (key, name) ->
+            listOf("white" to "纯白", "black" to "纯黑", "system" to "跟随系统", "photo" to "选取照片").forEach { (key, name) ->
                 val selected = if (key == "photo") prefs.wallpaper.startsWith("content:") else key == prefs.wallpaper
                 val press = remember { MutableInteractionSource() }
                 val colors = MaterialTheme.colorScheme
@@ -134,6 +138,7 @@ internal fun StartSettings(prefs: StartPreferences, onDone: () -> Unit) {
                     }.pressFeedback(press, .96f), horizontalAlignment = Alignment.CenterHorizontally) {
                     val swatch = when (key) {
                         "white" -> Modifier.background(Color.White, CircleShape)
+                        "black" -> Modifier.background(Color.Black, CircleShape)
                         "system" -> Modifier.background(Brush.linearGradient(
                             0f to Color.White, .498f to Color.White,
                             .502f to Color(0xFF19191C), 1f to Color(0xFF19191C)), CircleShape)
@@ -192,7 +197,11 @@ internal fun rememberWallpaper(wallpaper: String, visible: Boolean): ImageBitmap
 
 @Composable
 internal fun StartBackground(wallpaper: String, photo: ImageBitmap?, modifier: Modifier = Modifier) {
-    val base = if (wallpaper == "white") Color.White else MaterialTheme.colorScheme.background
+    val base = when (wallpaper) {
+        "black" -> Color.Black
+        "white" -> Color.White
+        else -> MaterialTheme.colorScheme.background
+    }
     Box(modifier.background(base)) {
         if (wallpaper.startsWith("content:") && photo != null) {
             Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

@@ -10,7 +10,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,21 +39,40 @@ internal fun VoiceSearch(modifier: Modifier, enabled: Boolean, onText: (String) 
     val deliver by rememberUpdatedState(onText)
     // Save only whether Android owes this tab a result after recreation. Never
     // persist recognized speech or start recording on a restored permission grant.
-    fun newInput(pending: Boolean) = VoiceInput({ systemVoiceService(context) }, pending) { deliver(it) }
+    fun newInput(pending: Boolean) = VoiceInput({ systemVoiceService(context) }, pending,
+        findOnDevice = { systemVoiceService(context, onDevice = true) }) { deliver(it) }
     val input = rememberSaveable(saver = Saver<VoiceInput, Boolean>(
         save = { it.status.value == VoiceStatus.External }, restore = { newInput(it) },
     )) { newInput(false) }
-    val status = input.status.collectAsState().value
+    val access = Manifest.permission.RECORD_AUDIO
+    val result = input.status.collectAsState().value
+    // A service can fail its own permission check even when Rab already has access.
+    val status = if (result == VoiceStatus.Denied && context.checkSelfPermission(access) == PackageManager.PERMISSION_GRANTED)
+        VoiceStatus.Unavailable else result
     DisposableEffect(input) { onDispose { input.cancel() } }
     val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         input.activityResult(it.resultCode, it.data)
     }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), input::permissionResult)
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        // Check only after a real denial. Provider failures and absent services are not permission problems.
+        val blocked = !allowed && context.checkSelfPermission(access) == PackageManager.PERMISSION_DENIED &&
+            (context as? Activity)?.shouldShowRequestPermissionRationale(access) == false
+        input.permissionResult(allowed, blocked)
+    }
     fun start() = input.launch { speech.launch(it) }
     GlyphButton(SafariIcons.Mic, "语音搜索", modifier.testTag("voice_search"), size = 21.dp, onClick = ::start)
-    val access = Manifest.permission.RECORD_AUDIO
     when (status) {
         VoiceStatus.Idle, VoiceStatus.External -> return
+        VoiceStatus.Unavailable -> {
+            // Voice input settings can lead to the digital assistant picker on ColorOS.
+            // Focus a normal text field instead so IMEs can expose their microphone.
+            LaunchedEffect(input) {
+                input.cancel()
+                onKeyboard()
+                Toast.makeText(context, "系统语音不可用，可点键盘上的麦克风或直接输入", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         VoiceStatus.Permission -> {
             LaunchedEffect(input) {
                 if (context.checkSelfPermission(access) == PackageManager.PERMISSION_GRANTED) input.permissionResult(true)
@@ -79,8 +97,7 @@ internal fun VoiceSearch(modifier: Modifier, enabled: Boolean, onText: (String) 
         VoiceStatus.Preparing -> "正在连接语音服务…"
         VoiceStatus.Listening -> "请说出搜索词或网址"
         VoiceStatus.Processing -> "正在识别…"
-        VoiceStatus.Denied -> "麦克风权限未开启"
-        VoiceStatus.Unavailable -> "当前无法使用系统语音识别"
+        VoiceStatus.Denied, VoiceStatus.Blocked -> "麦克风权限未开启"
         VoiceStatus.NoMatch -> "没听清，请再说一次"
         VoiceStatus.Network -> "语音服务无法连接网络"
         VoiceStatus.Microphone -> "麦克风暂时不可用"
@@ -89,23 +106,22 @@ internal fun VoiceSearch(modifier: Modifier, enabled: Boolean, onText: (String) 
     val message = when {
         status.capturing -> "系统语音服务会处理这次语音。你可以在搜索前修改文字。"
         status == VoiceStatus.Denied -> "允许 Rab 使用麦克风，或打开键盘，使用输入法的语音功能。"
-        status == VoiceStatus.Unavailable -> "可在系统设置中启用语音识别，或打开键盘，使用输入法的麦克风。"
+        status == VoiceStatus.Blocked -> "请在 Rab 的应用权限中允许使用麦克风，或使用输入法的语音功能。"
         status == VoiceStatus.Microphone -> "请检查系统麦克风开关，或关闭其他正在录音的应用。"
         else -> "可以重试，或使用键盘输入。"
     }
-    val settings = status == VoiceStatus.Unavailable || (status == VoiceStatus.Denied &&
-        (context as? Activity)?.shouldShowRequestPermissionRationale(access) != true)
-    AlertDialog(onDismissRequest = input::cancel, modifier = Modifier.testTag("voice_dialog"),
+    val settings = status == VoiceStatus.Blocked
+    RabGlassAlertDialog(onDismissRequest = input::cancel, modifier = Modifier.testTag("voice_dialog"),
         icon = { Icon(SafariIcons.Mic, null) },
         title = { Text(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
         text = { Text(message) },
         confirmButton = {
             TextButton(onClick = {
                 input.cancel()
-                if (settings) openVoiceSettings(context, status == VoiceStatus.Denied)
+                if (settings) openMicrophoneSettings(context)
                 else if (!status.capturing) start()
             }, modifier = Modifier.testTag("voice_action")) {
-                Text(when { settings -> "前往设置"; status.capturing -> "取消"; else -> "重试" })
+                Text(when { settings -> "应用权限"; status.capturing -> "取消"; else -> "重试" })
             }
         },
         dismissButton = {
@@ -115,17 +131,11 @@ internal fun VoiceSearch(modifier: Modifier, enabled: Boolean, onText: (String) 
         })
 }
 
-private fun openVoiceSettings(context: Context, microphone: Boolean) {
-    val intent = if (microphone) Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-        Uri.fromParts("package", context.packageName, null)) else Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
+private fun openMicrophoneSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
     try {
         context.startActivity(intent)
     } catch (_: RuntimeException) {
-        if (microphone) Toast.makeText(context, "请在系统设置中允许 Rab 使用麦克风", Toast.LENGTH_SHORT).show()
-        else {
-            // Some vendors expose only the keyboard settings page.
-            try { context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-            catch (_: RuntimeException) { Toast.makeText(context, "请在系统设置中搜索语音输入", Toast.LENGTH_SHORT).show() }
-        }
+        Toast.makeText(context, "请在系统设置中允许 Rab 使用麦克风", Toast.LENGTH_SHORT).show()
     }
 }

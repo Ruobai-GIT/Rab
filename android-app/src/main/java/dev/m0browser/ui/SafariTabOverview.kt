@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -225,8 +224,8 @@ internal fun SafariTabOverview(
                     }
                     SegmentPicker(listOf("普通 (" + state.tabs.count { it.mode == 0u } + ")", "无痕"),
                         if (privateGroup) 1 else 0, Modifier.weight(1f).glass(3.dp, bottom = true)) { if (canAct()) session.privateGroup = it == 1 }
-                    CompositionLocalProvider(LocalContentColor provides Color.White) {
-                        GlyphButton(SafariIcons.Check, "完成", Modifier.background(Color(0xFF1671E8), CircleShape)
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimary) {
+                        GlyphButton(SafariIcons.Check, "完成", Modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
                             .testTag("tabs_done"), size = 25.dp) {
                             if (tabs.isEmpty() || tabs.any { it.isSelected }) dismiss()
                             else select(tabs.last().tabId)
@@ -251,7 +250,7 @@ internal fun SafariTabOverview(
                 }
             }
         }
-        if (confirmClose) AlertDialog(onDismissRequest = { confirmClose = false },
+        if (confirmClose) RabGlassAlertDialog(onDismissRequest = { confirmClose = false },
             title = { Text("关闭全部无痕标签页？") }, text = { Text("所有无痕会话都将结束，站点数据将进入清理流程。") },
             confirmButton = { TextButton(onClick = {
                 confirmClose = false
@@ -356,8 +355,8 @@ private fun TabCard(
                 SafariMotion.smooth(1f - (1f - progress.value) / tail)
             } else 1f
             alpha = reveal * (1f - amount * .78f) * (1f - swipe.removed)
-        }.pressFeedback(press, .972f).shadow(3.dp, shape).clip(shape)
-            .background(colors.surface).then(if (tab.isSelected) Modifier.border(2.dp, colors.primary, shape) else Modifier)
+        }.pressFeedback(press, .972f).rabGlass(shape, 3.dp)
+            .then(if (tab.isSelected) Modifier.border(2.dp, colors.primary, shape) else Modifier)
             .padding(4.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (url.isNotBlank()) SiteIcon(url, 20.dp)
@@ -373,7 +372,9 @@ private fun TabCard(
                 CardPreview(tab, model, prefs, photo, favorites, sections[tab])
             }
         }
-        DropdownMenu(expanded = reorder.menuId == tab.tabId, onDismissRequest = { reorder.menuId = null }) {
+        DropdownMenu(expanded = reorder.menuId == tab.tabId, onDismissRequest = { reorder.menuId = null },
+            modifier = Modifier.rabGlass(RoundedCornerShape(21.dp)), shape = RoundedCornerShape(21.dp),
+            containerColor = Color.Transparent) {
             DropdownMenuItem(text = { Text(if (privateMode) "新建独立无痕会话" else "新建标签页") },
                 onClick = { reorder.menuId = null; onNew() })
             DropdownMenuItem(text = { Text("关闭标签页", color = colors.error) }, onClick = { reorder.menuId = null; dismiss(0f) })
@@ -423,12 +424,14 @@ private fun StartPagePreview(prefs: StartPreferences, favorites: List<Site>, sec
             val side = (((screen.dp - margin * 2) / columns) * .805f).coerceIn(48.dp, 80.dp)
             Column(Modifier.align(Alignment.TopCenter).widthIn(max = 568.dp).fillMaxWidth()
                 .wrapContentHeight(align = Alignment.Top, unbounded = true).padding(horizontal = margin)) {
-                Row(Modifier.padding(top = 6.dp, bottom = 22.dp).fillMaxWidth().glass(3.dp)) {
+                Row(Modifier.padding(top = 6.dp, bottom = 22.dp).fillMaxWidth()
+                    .rabGlass(CircleShape, 3.dp).background(colors.onSurface.copy(.06f))) {
                     StartSection.entries.forEach { item ->
                         Box(Modifier.weight(1f).height(48.dp).padding(4.dp)
                             .then(if (item == section) Modifier.background(colors.background, CircleShape) else Modifier),
                             contentAlignment = Alignment.Center) {
-                            Icon(item.icon, null, Modifier.size(if (item == StartSection.Reading) 26.dp else 20.dp), colors.onSurface)
+                            Icon(item.icon, null, Modifier.size(if (item == StartSection.Reading) 26.dp else 20.dp),
+                                if (item == section) colors.primary else colors.onSurface)
                         }
                     }
                 }
@@ -461,7 +464,7 @@ private fun StartPagePreview(prefs: StartPreferences, favorites: List<Site>, sec
                 }
                 if (!prefs.intro && prefs.privacy) {
                     Text("隐私报告", Modifier.padding(top = 18.dp, bottom = 11.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Icon(SafariIcons.Shield, null, Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(20.dp))
+                    Icon(SafariIcons.Shield, null, Modifier.fillMaxWidth().rabGlass(RoundedCornerShape(20.dp))
                         .padding(18.dp).height(26.dp), tint = colors.onSurfaceVariant)
                 }
             }

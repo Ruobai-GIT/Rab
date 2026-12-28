@@ -38,9 +38,7 @@ internal fun AppLinkPrompt(offer: AppLinkOffer, model: BrowserViewModel) {
             } finally { closing = false }
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (!closing) model.dismissAppLink() }, sheetState = sheet,
-        containerColor = colors.surfaceContainer, contentColor = colors.onSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    RabGlassSheet(onDismissRequest = { if (!closing) model.dismissAppLink() }, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().testTag("app_link_prompt").verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

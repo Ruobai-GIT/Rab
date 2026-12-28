@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 internal enum class VoiceStatus {
     Idle, External, Permission, Preparing, Listening, Processing,
-    Unavailable, Denied, NoMatch, Network, Microphone, Retry;
+    Unavailable, Denied, Blocked, NoMatch, Network, Microphone, Retry;
 
     val capturing get() = this == Preparing || this == Listening || this == Processing
 }
@@ -28,14 +28,14 @@ internal fun interface VoiceService {
     fun listen(callback: RecognitionListener): AutoCloseable
 }
 
-internal fun systemVoiceService(context: Context): VoiceService? {
-    val system = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
-    if (!system) {
-        if (Build.VERSION.SDK_INT < 31) return null
-        if (!runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)) return null
-    }
+internal fun systemVoiceService(context: Context, onDevice: Boolean = false): VoiceService? {
+    val available = runCatching {
+        if (onDevice) Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        else SpeechRecognizer.isRecognitionAvailable(context)
+    }.getOrDefault(false)
+    if (!available) return null
     return VoiceService { listener ->
-        val recognizer = if (!system && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        val recognizer = if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             else SpeechRecognizer.createSpeechRecognizer(context)
         try {
             recognizer.setRecognitionListener(listener)
@@ -54,11 +54,13 @@ internal fun systemVoiceService(context: Context): VoiceService? {
 internal class VoiceInput(
     private val findService: () -> VoiceService?,
     awaitingActivity: Boolean = false,
+    private val findOnDevice: () -> VoiceService? = { null },
     private val onText: (String) -> Unit,
 ) {
     private val current = MutableStateFlow(if (awaitingActivity) VoiceStatus.External else VoiceStatus.Idle)
     val status: StateFlow<VoiceStatus> get() = current
     private var service: VoiceService? = null
+    private var usingOnDevice = false
     private var listener: RecognitionListener? = null
     private var capture: AutoCloseable? = null
 
@@ -76,6 +78,8 @@ internal class VoiceInput(
 
     private fun useService() {
         service = findService()
+        usingOnDevice = service == null
+        if (usingOnDevice) service = findOnDevice()
         current.value = if (service == null) VoiceStatus.Unavailable else VoiceStatus.Permission
     }
 
@@ -92,9 +96,21 @@ internal class VoiceInput(
         }
     }
 
-    fun permissionResult(allowed: Boolean) {
+    fun permissionResult(allowed: Boolean, blocked: Boolean = false) {
         if (current.value != VoiceStatus.Permission) return
-        if (allowed) current.value = VoiceStatus.Preparing else finish(VoiceStatus.Denied)
+        if (allowed) current.value = VoiceStatus.Preparing
+        else finish(if (blocked) VoiceStatus.Blocked else VoiceStatus.Denied)
+    }
+
+    // A recognizer may be advertised but unable to bind or handle the active language.
+    // Try Android's local engine once, only before listening. Never re-record spoken input.
+    private fun tryLocalOrFinish(failure: VoiceStatus = VoiceStatus.Unavailable) {
+        val local = if (!usingOnDevice && current.value == VoiceStatus.Preparing) findOnDevice() else null
+        if (local == null) return finish(failure)
+        finish(VoiceStatus.Preparing)
+        service = local
+        usingOnDevice = true
+        listen()
     }
 
     // Called only after the permission window has returned control to a resumed activity.
@@ -118,10 +134,12 @@ internal class VoiceInput(
                 finish(when (error) {
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> VoiceStatus.Denied
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> VoiceStatus.NoMatch
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> VoiceStatus.Network
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        return tryLocalOrFinish(VoiceStatus.Network)
                     SpeechRecognizer.ERROR_AUDIO -> VoiceStatus.Microphone
                     SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> VoiceStatus.Unavailable
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                    SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> return tryLocalOrFinish()
                     else -> VoiceStatus.Retry
                 })
             }
@@ -133,11 +151,11 @@ internal class VoiceInput(
         listener = next
         try {
             val running = provider.listen(next)
-            if (listener === next) capture = running else running.close()
+            if (listener === next) capture = running else runCatching { running.close() }
         } catch (_: SecurityException) {
-            finish(VoiceStatus.Denied)
+            if (listener === next) finish(VoiceStatus.Denied)
         } catch (_: RuntimeException) {
-            finish(VoiceStatus.Unavailable)
+            if (listener === next) tryLocalOrFinish()
         }
     }
 

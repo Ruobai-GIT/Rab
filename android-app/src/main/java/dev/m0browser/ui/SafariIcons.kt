@@ -62,6 +62,8 @@ internal object SafariIcons {
     val Trash = outline("Trash", "M3 6H21M9 6V3H15V6M5.5 6L6.5 19Q6.6 21 8.5 21H15.5Q17.4 21 17.5 19L18.5 6M10 10V17M14 10V17")
     val Sliders = outline("Sliders", "M3 7H7M13 7H21M3 17H11M17 17H21M13 7a3 3 0 1 1 -6 0a3 3 0 1 1 6 0M17 17a3 3 0 1 1 -6 0a3 3 0 1 1 6 0")
     val Minus = outline("Minus", "M4 12H20", 2f)
+    val Palette = outline("Palette", "M13 2C6 1 2 7 2 12C2 18 6 22 12 22Q15 22 14 19Q12 16 16 16H18C24 16 23 4 13 2Z M6.5 11H6.7 M10 6.7H10.2 M15.6 7.7H15.8 M8 15.5H8.2", 1.9f)
+    val Compass = outline("Compass", "M2 12A10 10 0 1 1 22 12A10 10 0 1 1 2 12 M16.7 7.3L13.6 13.6L7.3 16.7L10.4 10.4Z M10.4 10.4L13.6 13.6")
     val More = outline("More", "M5 12H5.1M12 12H12.1M19 12H19.1", 3.2f)
 }
 

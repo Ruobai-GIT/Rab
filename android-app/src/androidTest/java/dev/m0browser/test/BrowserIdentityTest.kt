@@ -128,7 +128,10 @@ class BrowserIdentityTest {
         val saved = BrowserIdentity.load(context)
         val desktop = rule.onNodeWithTag("desktop_mode").assertTextContains("电脑模式")
         if (saved.desktop) desktop.assertIsOn() else desktop.assertIsOff()
-        rule.onNodeWithTag("browser_identity").assertTextContains("浏览器标识").assertTextContains(saved.effectiveLabel)
+        if (tag == "browser_identity") {
+            rule.onNodeWithTag("menu_more").performScrollTo().performClick()
+            rule.onNodeWithTag(tag).assertTextContains("浏览器标识").assertTextContains(saved.effectiveLabel)
+        }
         rule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
         rule.waitForIdle()
     }

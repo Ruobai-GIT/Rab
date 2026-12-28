@@ -115,11 +115,13 @@ class QrScannerTest {
         val bitmap = rule.onNodeWithTag("qr_scanner").captureToImage().asAndroidBitmap()
         try {
             val y = button.center.y.toInt()
-            val blue = (button.left.toInt() until button.right.toInt()).count { x ->
+            val violet = (button.left.toInt() until button.right.toInt()).count { x ->
                 val pixel = bitmap.getPixel(x, y)
-                Color.blue(pixel) > 190 && Color.blue(pixel) - Color.red(pixel) > 75
+                // The default Rab violet is lightened against the scanner's night surface.
+                Color.blue(pixel) > 215 && Color.blue(pixel) - Color.green(pixel) > 50 &&
+                    Color.red(pixel) > Color.green(pixel) + 8
             }
-            assertTrue("$name is missing the $action button", blue > button.width / 4)
+            assertTrue("$name is missing the $action button", violet > button.width / 4)
             File(dir, name).outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { bitmap.recycle() }
     }

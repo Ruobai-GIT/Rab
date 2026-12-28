@@ -29,12 +29,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -183,7 +181,7 @@ private fun HomeContent(
         }
         if (prefs.privacy) item(key = "privacy") {
             SectionTitle("隐私报告")
-            Row(Modifier.fillMaxWidth().background(colors.surface.copy(.96f), RoundedCornerShape(20.dp))
+            Row(Modifier.fillMaxWidth().rabGlass(RoundedCornerShape(20.dp))
                 .padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Icon(SafariIcons.Shield, null, Modifier.size(23.dp), colors.onSurface)
@@ -198,7 +196,7 @@ private fun HomeContent(
                     frequent.forEach { visit ->
                         val tab = state.tabs.firstOrNull { it.mode == 0u && it.confirmedUrl == visit.url }
                         val preview = tab?.let { model.previews.get(it) }
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(colors.surface.copy(.95f))
+                        Column(Modifier.weight(1f).rabGlass(RoundedCornerShape(16.dp))
                             .safariTap { model.submitInput(visit.url) }) {
                             Box(Modifier.fillMaxWidth().height(86.dp).background(colors.surfaceVariant.copy(.65f)),
                                 contentAlignment = Alignment.Center) {
@@ -217,7 +215,7 @@ private fun HomeContent(
         if (prefs.recent && recent.isNotEmpty()) {
             item {
                 SectionTitle("最近访问")
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(colors.surface.copy(.95f))) {
+                Column(Modifier.fillMaxWidth().rabGlass(RoundedCornerShape(19.dp))) {
                     recent.forEachIndexed { index, visit ->
                         if (index > 0) HorizontalDivider(Modifier.padding(start = 60.dp), thickness = .5.dp)
                         SiteRow(visit.title, visit.url, onOpen = { model.submitInput(visit.url) })
@@ -226,8 +224,7 @@ private fun HomeContent(
             }
         }
         item {
-            Surface(modifier = Modifier.padding(vertical = 26.dp), shape = CircleShape,
-                color = colors.surface.copy(.80f), contentColor = colors.onSurface) {
+            Box(Modifier.padding(vertical = 26.dp).rabGlass(CircleShape, 2.dp)) {
                 Row(Modifier.testTag("edit_start").safariTap(onClick = edit).padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(SafariIcons.Sliders, null, Modifier.size(16.dp))
@@ -325,7 +322,7 @@ private fun AddFavoriteDialog(model: BrowserViewModel, onDismiss: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("添加到收藏夹") }, text = {
+    RabGlassAlertDialog(onDismissRequest = onDismiss, title = { Text("添加到收藏夹") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(title, { title = it }, singleLine = true, label = { Text("名称（可选）") })
             OutlinedTextField(url, { url = it; error = null }, modifier = Modifier.testTag("favorite_url"),
@@ -346,7 +343,7 @@ internal fun SafariPrivatePage(onNewGroup: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().widthIn(max = 440.dp).padding(horizontal = 34.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(78.dp).background(Color.White.copy(.1f), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(78.dp).rabGlass(CircleShape, 3.dp), contentAlignment = Alignment.Center) {
             Icon(SafariIcons.Private, null, Modifier.size(51.dp), colors.onSurface)
         }
         Text("无痕浏览", fontWeight = FontWeight.Bold, fontSize = 26.sp, color = colors.onSurface)

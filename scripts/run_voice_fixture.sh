@@ -10,11 +10,14 @@ run_voice_fixture() (
   permission='android.permission.RECORD_AUDIO'
   recognizer() { adb_cmd shell settings get secure voice_recognition_service | tr -d '\r'; }
   original=$(recognizer) || exit 1
+  previous_ime=$(adb_cmd shell settings get secure show_ime_with_hard_keyboard | tr -d '\r') || exit 1
+  [[ "$previous_ime" =~ ^(0|1|null)$ ]] || exit 1
   [[ -z "$original" || "$original" == null || "$original" =~ ^[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+$ ]] || exit 1
   printf 'original=%s\n' "$original" > "$report" || exit 1
 
   restore_voice_fixture() {
     local failed=0 restored
+    restore_keyboard || failed=1
     # Both APKs start without audio permission on the clean API 35 runner.
     adb_cmd shell pm revoke dev.m0browser "$permission" || failed=1
     adb_cmd shell pm revoke dev.m0browser.test "$permission" || failed=1
@@ -29,6 +32,7 @@ run_voice_fixture() (
     if [[ "$restored" != "$original" || "$failed" != 0 ]]; then exit 1; fi
   }
   trap restore_voice_fixture EXIT
+  adb_cmd shell settings put secure show_ime_with_hard_keyboard 1 || exit 1
   adb_cmd shell pm enable --user 0 "$component" || exit 1
   # The provider has to pass Android's audio permission check even though the
   # fixture never opens a microphone. Rab itself gets the real permission dialog.
@@ -40,6 +44,7 @@ run_voice_fixture() (
   run_class "EmulatorVoiceTest" -e voiceFixture true || exit 1
   [[ "$FAILURES_COUNT" == "$failures_before" ]] || exit 1
   grep -q '^OK (1 test)' test-results/instrument-EmulatorVoiceTest.log &&
+    grep -q 'voiceFallback=unavailable=true keyboard=true settings=false sameTab=true' test-results/instrument-EmulatorVoiceTest.log &&
     grep -q 'voiceResult=denied=true retry=true SpeechRecognizer=true synthetic=true editable=true sameTab=true' \
       test-results/instrument-EmulatorVoiceTest.log
 )

@@ -73,6 +73,21 @@ internal fun SafariBrowser(
     state: BrowserUiState,
     model: BrowserViewModel,
     webContainer: FrameLayout,
+    externalLaunch: Boolean,
+    onPrivatePreview: (Boolean) -> Unit,
+) {
+    RabAppearance(state, model, externalLaunch) { role, covered ->
+        BrowserContent(state, model, webContainer, role, covered, onPrivatePreview)
+    }
+}
+
+@Composable
+private fun BrowserContent(
+    state: BrowserUiState,
+    model: BrowserViewModel,
+    webContainer: FrameLayout,
+    role: RabBrowserRole,
+    covered: Boolean,
     onPrivatePreview: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -133,7 +148,7 @@ internal fun SafariBrowser(
     val menuBounds = remember { mutableStateOf(Rect.Zero) }
     val pageMenuOpen = state.panel == BrowserPanel.Page
     val scannerOpen = state.panel == BrowserPanel.Scanner
-    val pageBlocked = pageMenuOpen || scannerOpen || state.panel == BrowserPanel.Identity
+    val pageBlocked = covered || pageMenuOpen || scannerOpen || state.panel == BrowserPanel.Identity || state.panel == BrowserPanel.Palette
     val menuFocus = remember { FocusRequester() }
     var buttonFocused by remember { mutableStateOf(false) }
     var returnToButton by remember(tab?.tabId) { mutableStateOf(false) }
@@ -185,11 +200,11 @@ internal fun SafariBrowser(
     val previewing = session?.privateGroup == true && state.showTabsPanel
     val wallpaper = rememberWallpaper(prefs.wallpaper, (start && !privateMode) ||
         (session != null && !session.privateGroup && state.tabs.any { it.mode == 0u && it.confirmedUrl.isEmpty() }))
-    SafariSystemBars(if (state.showTabsPanel) previewing else privateMode || scannerOpen,
-        whiteStart = start && !privateMode && !state.showTabsPanel && prefs.wallpaper == "white")
+    if (!covered) SafariSystemBars(if (state.showTabsPanel) previewing else privateMode || scannerOpen,
+        startBackground = prefs.wallpaper.takeIf { start && !privateMode && !state.showTabsPanel })
     SafariTheme(privateMode) {
         val colors = MaterialTheme.colorScheme
-        val canGesture = draft == null && !chrome.isRunning && !chrome.currentState &&
+        val canGesture = !covered && draft == null && !chrome.isRunning && !chrome.currentState &&
             state.panel == null && state.appLink == null && state.downloadOffer == null
         Box(Modifier.fillMaxSize().background(colors.background)
             .liftToOverview(motion, addressTarget, canGesture && !state.showTabsPanel && (atRest || motion.dragging)) {
@@ -334,13 +349,14 @@ internal fun SafariBrowser(
             val shown = state.panel
             val offer = state.downloadOffer
             val appLink = state.appLink
+            if (covered) return@Box
             if (appLink != null && !active) key(appLink) {
                 AppLinkPrompt(appLink, model)
             } else if (offer != null && !active) key(offer) {
                 DownloadPrompt(offer, model)
             } else if (shown != null && !active && (shown != BrowserPanel.Downloads || tab != null)) key(tab?.tabId) {
                 when (shown) {
-                    BrowserPanel.Page -> PagePopover(menuBounds.value, backdrop, state, model, footerRaised) {
+                    BrowserPanel.Page -> PagePopover(menuBounds.value, backdrop, state, model, role, footerRaised) {
                         footerRaised = !footerRaised
                     }
                     BrowserPanel.Identity -> SafariIdentity(state.identity, model::setBrowserIdentity, model::dismissPanel)
@@ -353,6 +369,7 @@ internal fun SafariBrowser(
                             model.submitInput(url)
                         }
                     })
+                    BrowserPanel.Welcome, BrowserPanel.Palette -> Unit // Owned by RabAppearance.
                     else -> BrowserSheet(shown, state, model, prefs)
                 }
             }
@@ -365,7 +382,6 @@ internal fun SafariBrowser(
 private fun BrowserSheet(
     shown: BrowserPanel, state: BrowserUiState, model: BrowserViewModel, prefs: StartPreferences,
 ) {
-    val colors = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -406,9 +422,7 @@ private fun BrowserSheet(
             }
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (pending == null) model.dismissPanel() }, sheetState = sheetState,
-        containerColor = colors.surfaceContainer, contentColor = colors.onSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    RabGlassSheet(onDismissRequest = { if (pending == null) model.dismissPanel() }, sheetState = sheetState) {
         val settings = updateTransition(shown, label = "page settings")
         val moving = settings.isRunning || settings.currentState != settings.targetState
         settings.AnimatedContent(modifier = Modifier.blockWhen(moving || pending != null), transitionSpec = {
@@ -421,7 +435,8 @@ private fun BrowserSheet(
                 BrowserPanel.Start -> Column(Modifier.verticalScroll(rememberScrollState())) {
                     StartSettings(prefs) { finish(page) }
                 }
-                BrowserPanel.Page, BrowserPanel.Identity, BrowserPanel.Scanner -> Unit // Owned by SafariBrowser.
+                BrowserPanel.Page, BrowserPanel.Identity, BrowserPanel.Scanner, BrowserPanel.Palette,
+                BrowserPanel.Welcome -> Unit // Owned by the browser and appearance layers.
             }
         }
     }
@@ -462,9 +477,10 @@ private fun PageFeedback(state: BrowserUiState, modifier: Modifier) {
         visible && it.isNotBlank() && !it.startsWith("正在") && !it.startsWith("HTTPS 加密连接")
     } ?: return
     val colors = MaterialTheme.colorScheme
-    Surface(modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("page_feedback"),
+    Surface(modifier.padding(horizontal = 14.dp, vertical = 6.dp).testTag("page_feedback")
+        .then(if (warning == null) Modifier.rabGlass(RoundedCornerShape(16.dp)) else Modifier),
         shape = RoundedCornerShape(16.dp), shadowElevation = 2.dp,
-        color = if (warning != null) colors.errorContainer else colors.surface,
+        color = if (warning != null) colors.errorContainer else androidx.compose.ui.graphics.Color.Transparent,
         contentColor = if (warning != null) colors.onErrorContainer else colors.onSurface) {
         Text(message, fontSize = 14.sp, textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp))

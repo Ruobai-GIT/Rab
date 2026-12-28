@@ -8,20 +8,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -102,9 +98,9 @@ internal fun LibraryContent(
     val insets = if (inlinePage) PaddingValues(top = 72.dp,
         bottom = 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) else PaddingValues(10.dp)
     fun open(url: String) = afterDismiss { model.submitInput(url) }
-    val row = if (inlinePage) Modifier.clip(RoundedCornerShape(17.dp)).background(colors.surface.copy(.95f)) else Modifier
+    val row = if (inlinePage) Modifier.rabGlass(RoundedCornerShape(17.dp)) else Modifier.rabGlassInset(RoundedCornerShape(17.dp))
     LazyColumn(modifier.fillMaxSize().testTag("content_" + section.tag), state = scroll, contentPadding = insets,
-        verticalArrangement = Arrangement.spacedBy(if (inlinePage) 7.dp else 0.dp)) {
+        verticalArrangement = Arrangement.spacedBy(7.dp)) {
         if (inlinePage) item {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(section.title, Modifier.weight(1f), color = colors.onBackground,
@@ -158,7 +154,7 @@ internal fun LibraryContent(
         }
     }
     if (!privateMode) remove?.let { item ->
-        AlertDialog(onDismissRequest = { remove = null }, title = { Text("删除书签？") },
+        RabGlassAlertDialog(onDismissRequest = { remove = null }, title = { Text("删除书签？") },
             text = { Text(item.title.ifBlank { item.url }) },
             confirmButton = { TextButton(onClick = { model.removeBookmark(item.id); remove = null }) {
                 Text("删除", color = colors.error)
@@ -175,8 +171,8 @@ private fun ClearDialog(onDismiss: () -> Unit, onClear: (Int, Boolean) -> Unit) 
     var scope by remember { mutableIntStateOf(0) }
     var include by remember { mutableStateOf(false) }
     val choices = listOf("历史记录", "关闭并删除普通标签页", "历史记录及所有标签页", "全部书签")
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("清除浏览数据") }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+    RabGlassAlertDialog(onDismissRequest = onDismiss, title = { Text("清除浏览数据") }, text = {
+        Column {
             choices.forEachIndexed { index, label ->
                 SheetAction(label, if (scope == index) SafariIcons.Check else SafariIcons.Minus) { scope = index }
             }

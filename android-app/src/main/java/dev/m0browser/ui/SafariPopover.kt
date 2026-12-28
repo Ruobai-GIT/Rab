@@ -2,7 +2,15 @@ package dev.m0browser.ui
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -221,7 +229,7 @@ private fun Modifier.revealEdge(reveal: MenuReveal): Modifier = drawWithCache {
 @Composable
 internal fun PagePopover(
     anchor: Rect, backdrop: GraphicsLayer?, state: BrowserUiState, model: BrowserViewModel,
-    footerRaised: Boolean, toggleFooter: () -> Unit,
+    role: RabBrowserRole, footerRaised: Boolean, toggleFooter: () -> Unit,
 ) {
     val progress = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
@@ -245,7 +253,11 @@ internal fun PagePopover(
     }
     // Rotation can cancel the coroutine before the last frame of a confirmed tap.
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { complete() }
-    BackHandler { close() }
+    var more by rememberSaveable { mutableStateOf(false) }
+    fun back() {
+        if (more && !closing) more = false else close()
+    }
+    BackHandler { back() }
     if (anchor.isEmpty) {
         // Wait for the actual icon on a newly attached window. Keep Back available.
         if (closing) SideEffect { complete() }
@@ -267,7 +279,7 @@ internal fun PagePopover(
     val direction = LocalLayoutDirection.current
     BoxWithConstraints(Modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.key != Key.Escape) false else {
-            if (it.type == KeyEventType.KeyUp) close()
+            if (it.type == KeyEventType.KeyUp) back()
             true
         }
     }.focusProperties { exit = { FocusRequester.Cancel } }.focusGroup(), contentAlignment = AbsoluteAlignment.TopLeft) {
@@ -310,7 +322,7 @@ internal fun PagePopover(
                 clip = true
                 shadowElevation = 20.dp.toPx() * p.coerceIn(0f, 1f)
             }.testTag("page_popover").semantics {
-                paneTitle = "页面设置"
+                paneTitle = if (more) "更多" else "页面设置"
                 dismiss { close(); true }
             }.focusRequester(focus).focusable()) {
                 LaunchedEffect(focus) { focus.requestFocus() }
@@ -333,15 +345,32 @@ internal fun PagePopover(
                         val stroke = Stroke(1.6.dp.toPx())
                         onDrawBehind { drawOutline(outline, rim, style = stroke) }
                     })
-                val scroll = rememberScrollState()
+                val primaryScroll = rememberScrollState()
+                val moreScroll = rememberScrollState()
                 Box(Modifier.graphicsLayer {
                     if (progress.value < 1f) compositingStrategy = CompositingStrategy.Offscreen
                 }.revealEdge(reveal).then(reveal.window()).fillMaxWidth().testTag("page_menu_contents")) {
-                    Box(Modifier.fillMaxWidth().blockWhen(disabled).graphicsLayer {
-                        if (scroll.maxValue > 0) compositingStrategy = CompositingStrategy.Offscreen
-                    }.menuScrollEdges(scroll).testTag("page_menu_scroll").verticalScroll(scroll)) {
-                        MenuRows(progress.asState(), up, scroll) {
-                            PageMenu(state, model, { close(it) }, footerRaised, toggleFooter) { !closing && current() }
+                    // One stationary glass rim. Only the rows move when drilling in,
+                    // and Back restores the exact scroll offset on the first level.
+                    AnimatedContent(more, modifier = Modifier.fillMaxWidth().blockWhen(disabled),
+                        contentAlignment = if (up) Alignment.BottomCenter else Alignment.TopCenter,
+                        transitionSpec = {
+                            val sign = if (targetState) 1 else -1
+                            val enter = slideInHorizontally(tween(260, easing = SafariMotion.settle)) { sign * it / 3 } +
+                                fadeIn(tween(165, delayMillis = 65))
+                            val leave = slideOutHorizontally(tween(190, easing = SafariMotion.edit)) { -sign * it / 5 } +
+                                fadeOut(tween(105))
+                            (enter togetherWith leave).using(SizeTransform { _, _ -> tween(260, easing = SafariMotion.settle) })
+                        }, label = "menu depth") { nested ->
+                        val scroll = if (nested) moreScroll else primaryScroll
+                        Box(Modifier.fillMaxWidth().blockWhen(nested != more).graphicsLayer {
+                            if (scroll.maxValue > 0) compositingStrategy = CompositingStrategy.Offscreen
+                        }.menuScrollEdges(scroll).testTag("page_menu_scroll").verticalScroll(scroll)) {
+                            MenuRows(progress.asState(), up, scroll) {
+                                if (nested) MoreMenu(state, model, role, ::back, { close(it) }) { !closing && more && current() }
+                                else PageMenu(state, model, { close(it) }, footerRaised, toggleFooter,
+                                    onMore = { if (!closing && current()) more = true }) { !closing && !more && current() }
+                            }
                         }
                     }
                 }

@@ -1294,6 +1294,7 @@ class SafariUiTest {
         rule.onNodeWithText("纯色").assertDoesNotExist()
         rule.onNodeWithTag("background_system").performScrollTo().assertIsSelected()
         rule.onNodeWithTag("background_white").assertIsNotSelected()
+        rule.onNodeWithTag("background_black").assertIsNotSelected()
         rule.onNodeWithTag("background_photo").assertIsEnabled().assertIsNotSelected()
         if (captureMotion) {
             val sample = rule.onNodeWithTag("background_options", useUnmergedTree = true)
@@ -1349,6 +1350,16 @@ class SafariUiTest {
             }
             pageAction("menu_edit_start")
             rule.onNodeWithTag("background_white").performScrollTo().assertIsSelected()
+            click("background_black")
+            assertEquals("black", prefs.getString("wallpaper", null))
+            done()
+            recreate()
+            frame("67-black-day") { image ->
+                assertEquals(Color.BLACK, image.getPixel(image.width / 55, image.height * 2 / 3))
+                checkBottomControls(image, bar, dark = false)
+            }
+            pageAction("menu_edit_start")
+            rule.onNodeWithTag("background_black").performScrollTo().assertIsSelected()
             click("background_system")
             assertEquals("system", prefs.getString("wallpaper", null))
             done()
@@ -2297,7 +2308,9 @@ class SafariUiTest {
         pageAction("new_private_button")
         val first = profile()
         assertTrue(secure())
-        pageAction("new_private_group")
+        pageAction("menu_more")
+        rule.onNodeWithTag("new_private_group").performScrollTo().performClick()
+        rule.waitForIdle()
         val second = profile()
         assertNotEquals(first, second)
         val previous = requireNotNull(host.currentSnapshot().selectedTabId)

@@ -164,7 +164,7 @@ private fun ThreadCountEditor(count: Int, title: String, onDismiss: () -> Unit, 
     fun number() = draft.text.takeIf { it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it in 1..MAX_THREADS }
     fun submit() { number()?.let(onConfirm) }
     val valid = number() != null
-    AlertDialog(onDismissRequest = onDismiss, modifier = Modifier.testTag("download_thread_editor"),
+    RabGlassAlertDialog(onDismissRequest = onDismiss, modifier = Modifier.testTag("download_thread_editor"),
         title = { Text(title, fontWeight = FontWeight.SemiBold, fontSize = 20.sp) },
         text = {
             val focus = remember { FocusRequester() }
@@ -231,9 +231,7 @@ internal fun DownloadPrompt(offer: DownloadOffer, model: BrowserViewModel) {
             } finally { closing = false }
         }
     }
-    ModalBottomSheet(onDismissRequest = { if (!closing) model.dismissDownloadOffer() }, sheetState = sheet,
-        containerColor = colors.surfaceContainer, contentColor = colors.onSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+    RabGlassSheet(onDismissRequest = { if (!closing) model.dismissDownloadOffer() }, sheetState = sheet) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
             .testTag("download_prompt"), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(52.dp).background(colors.primary.copy(.11f), CircleShape), contentAlignment = Alignment.Center) {
@@ -244,7 +242,7 @@ internal fun DownloadPrompt(offer: DownloadOffer, model: BrowserViewModel) {
             Text("${request.source}  ·  ${bytes(request.sizeHint)}", Modifier.padding(vertical = 6.dp),
                 fontSize = 14.sp, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
             if (request.insecure) Text("HTTP 明文连接，请确认来源可信", fontSize = 14.sp, color = colors.error)
-            Surface(Modifier.padding(top = 16.dp), shape = RoundedCornerShape(17.dp), color = colors.surface) {
+            Box(Modifier.padding(top = 16.dp).rabGlassInset(RoundedCornerShape(17.dp))) {
                 Threads(count ?: preferred, "本次下载的并发线程") { count = it }
             }
             Text(if (request.session != null) "关闭本次无痕会话会取消未完成的下载。已保存的文件仍会留在系统下载目录。"
@@ -285,7 +283,7 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
             if (settings && !privateMode) item(key = "settings") {
-                Column(Modifier.animateItem().background(colors.surface, RoundedCornerShape(18.dp)).padding(vertical = 4.dp)) {
+                Column(Modifier.animateItem().rabGlassInset(RoundedCornerShape(18.dp)).padding(vertical = 4.dp)) {
                     Threads(preferred, "默认并发线程", manager::setThreads)
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     Text("适用于新下载。小文件或不支持分段的网站会自动减少线程。",
@@ -296,7 +294,7 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
             if (rows.isEmpty()) item(key = "empty") {
                 Column(Modifier.animateItem().fillParentMaxWidth().fillParentMaxHeight(.60f),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Box(Modifier.size(70.dp).background(colors.primary.copy(.09f), CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(70.dp).rabGlassInset(CircleShape).background(colors.primary.copy(.09f)), contentAlignment = Alignment.Center) {
                         Icon(SafariIcons.Download, null, Modifier.size(32.dp), colors.primary)
                     }
                     Text("还没有下载项目", Modifier.padding(top = 15.dp), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
@@ -316,7 +314,7 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
             Modifier.padding(horizontal = 20.dp, vertical = 14.dp), color = colors.onSurfaceVariant, fontSize = 14.sp)
     }
     rows.find { it.id == confirm && it.state != Completed && it.state != Saving }?.let { item ->
-        AlertDialog(onDismissRequest = { confirm = null }, title = { Text("取消下载？") },
+        RabGlassAlertDialog(onDismissRequest = { confirm = null }, title = { Text("取消下载？") },
             text = { Text("将移除“${item.name.hint(52)}”的未完成数据。") },
             confirmButton = { TextButton(onClick = { manager.remove(item.id); confirm = null },
                 modifier = Modifier.testTag("download_stop_confirm")) { Text("取消下载", color = colors.error) } },
@@ -344,7 +342,7 @@ private fun DownloadRow(item: DownloadItem, manager: BrowserDownloads, cancel: (
                 Icon(SafariIcons.Trash, null, Modifier.size(21.dp), colors.onError)
             }
         }) {
-        Column(Modifier.fillMaxWidth().background(colors.surface).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
+        Column(Modifier.fillMaxWidth().background(colors.surface).rabGlassInset(shape).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
             .animateContentSize(tween(185, easing = SafariMotion.settle))) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val open = if (completed) Modifier.safariTap("打开文件") { openFile(context, item) } else Modifier

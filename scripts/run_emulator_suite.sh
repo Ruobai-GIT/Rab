@@ -392,6 +392,13 @@ run_t04_kill_test() {
   fi
 }
 
+# Exercise the real first-run UI before any browser controls are used.
+if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
+  run_class "RabWelcomeTest" -e captureMotion true
+else
+  run_class "RabWelcomeTest"
+fi
+
 if [ "$SUITE" = camera ]; then
   # The diagnostic image is for the disposable, synthetic-input AVD only.
   [[ "${GITHUB_ACTIONS:-}" == true && "$(tr -d '\r' < test-results/sdk.txt)" == 35 ]]
@@ -436,6 +443,7 @@ run_class "StorageAndRulesTest"
 
 # End-to-end address bar UI input test (simulated IME typing + Go button).
 run_class "AddressBarInputUiTest"
+run_class "BrowserRoleTest"
 run_class "VoiceSearchTest"
 if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
   source "$ROOT_DIR/scripts/run_voice_fixture.sh"

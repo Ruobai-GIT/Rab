@@ -16,6 +16,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import dev.m0browser.browser.BrowserHost
@@ -24,6 +26,7 @@ import dev.m0browser.browser.download.DownloadService
 import dev.m0browser.ui.SafariBrowser
 
 private const val PENDING_VIEW_URLS = "pending_view_urls"
+private const val EXTERNAL_LAUNCH = "external_launch"
 
 class MainActivity : ComponentActivity() {
     private lateinit var webContainer: FrameLayout
@@ -31,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var viewModel: BrowserViewModel
     private var pendingFileRequestId: Long? = null
     private var privatePreviewVisible = false
+    private var externalLaunch by mutableStateOf(false)
     private val pendingViewUrls = ArrayDeque<String>()
 
     private val filePickerLauncher = registerForActivityResult(
@@ -79,6 +83,7 @@ class MainActivity : ComponentActivity() {
         (application as M0Application).pendingActivity = this
         viewModel = ViewModelProvider(this)[BrowserViewModel::class.java]
         receiveIntent(intent, savedInstanceState?.getStringArrayList(PENDING_VIEW_URLS))
+        if (savedInstanceState?.getBoolean(EXTERNAL_LAUNCH) == true) externalLaunch = true
 
         webContainer = FrameLayout(this).apply {
             id = android.view.View.generateViewId()
@@ -86,7 +91,7 @@ class MainActivity : ComponentActivity() {
         initializeHost()
         setContent {
             val state by viewModel.uiState.collectAsState()
-            SafariBrowser(state, viewModel, webContainer) { visible ->
+            SafariBrowser(state, viewModel, webContainer, externalLaunch) { visible ->
                 privatePreviewVisible = visible
                 updateSecureWindowFlag(host.currentSnapshot())
             }
@@ -188,6 +193,7 @@ class MainActivity : ComponentActivity() {
     private fun receiveIntent(incoming: Intent, restoredUrls: List<String>? = null) {
         val isView = incoming.action == Intent.ACTION_VIEW
         val isDownloads = incoming.action == DownloadService.SHOW_DOWNLOADS
+        externalLaunch = isView || isDownloads
         setIntent(if (isView || isDownloads) Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN) else incoming)
         // The launch intent can be replayed on recreation. Even an empty queue means it
         // was consumed. The retained ViewModel already knows if Downloads is still open.
@@ -209,6 +215,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(PENDING_VIEW_URLS, ArrayList(pendingViewUrls))
+        outState.putBoolean(EXTERNAL_LAUNCH, externalLaunch)
         super.onSaveInstanceState(outState)
     }
 

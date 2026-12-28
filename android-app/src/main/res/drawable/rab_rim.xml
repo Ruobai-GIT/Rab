@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Extend the white glass beyond the source's rounded edge on square masks. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1254" android:viewportHeight="1254">
+    <path android:fillColor="#F7F7FE" android:fillType="evenOdd"
+        android:pathData="M0,0H1254V1254H0Z M384,85H870C1057,85 1159,167 1159,351V898C1159,1081 1048,1162 875,1162H376C199,1162 95,1081 95,898V351C95,165 203,85 384,85Z" />
+</vector>

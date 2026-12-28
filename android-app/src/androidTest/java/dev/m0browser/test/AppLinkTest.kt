@@ -184,6 +184,7 @@ class AppLinkTest {
     @Test fun keepingLinksOnTheWebForOneSiteCanBeReversed() {
         fun toggle(expected: String) {
             rule.onNodeWithTag("page_menu").performClick()
+            rule.onNodeWithTag("menu_more").performScrollTo().assertIsDisplayed().performClick()
             rule.onNodeWithTag("site_app_links").performScrollTo().assertIsDisplayed().performClick()
             rule.onNodeWithTag("site_app_links").assertTextContains(expected)
             rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss), useUnmergedTree = true)

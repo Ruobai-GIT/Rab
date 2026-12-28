@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -52,11 +54,16 @@ class EmulatorVoiceTest {
         val tab = main { host.openTab(0, true) }
         val ui = instrumentation.uiAutomation
         val previous = requireNotNull(ui.serviceInfo)
-        // No speech activity is available on the affected devices. Only intercept
-        // that activity, leaving Android's real speech and permission services alone.
+        // Simulate a missing speech activity, and reject stray settings launches.
+        // Android's real speech binding and permission prompt remain active.
         val monitor = object : Instrumentation.ActivityMonitor() {
             @Volatile var attempts = 0
+            @Volatile var settingsRequest: String? = null
             override fun onStartActivity(intent: Intent?): Instrumentation.ActivityResult? {
+                if (intent?.action?.startsWith("android.settings.") == true) {
+                    settingsRequest = intent.action
+                    return Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+                }
                 if (intent?.action == RecognizerIntent.ACTION_RECOGNIZE_SPEECH) {
                     attempts++
                     throw ActivityNotFoundException()
@@ -91,9 +98,19 @@ class EmulatorVoiceTest {
                 rule.waitForIdle()
             }
             rule.awaitAddressControl("voice_search")
+            val reports = File(context.getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
+            fun keyboardVisible() = main {
+                rule.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            }
+            fun capture(name: String, image: Bitmap) {
+                try {
+                    File(reports, "$name.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                } finally { image.recycle() }
+            }
             rule.onNodeWithTag("voice_search").performTouchInput { click() }
             permission("deny", granted = false, attempt = 1)
             rule.onNodeWithTag("voice_keyboard").assertIsDisplayed()
+            capture("voice-denied", requireNotNull(ui.takeScreenshot()))
             rule.onNodeWithTag("voice_action").assertTextEquals("重试").performClick()
             permission("allow_foreground_only", granted = true, attempt = 2)
             rule.waitUntil(20_000L) { rule.onAllNodesWithTag("address_go").fetchSemanticsNodes().size == 1 }
@@ -102,13 +119,30 @@ class EmulatorVoiceTest {
             val snapshot = main { host.currentSnapshot() }
             assertEquals(tab, snapshot.selectedTabId)
             assertTrue(snapshot.tabs.single { it.tabId == tab }.let { it.confirmedUrl.isEmpty() && !it.loading })
-            val reports = File(context.getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
-            val image = rule.onNodeWithTag("floating_bar").captureToImage().asAndroidBitmap()
-            try {
-                File(reports, "voice-draft.png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            } finally { image.recycle() }
+            capture("voice-draft", rule.onNodeWithTag("floating_bar").captureToImage().asAndroidBitmap())
+            rule.onNodeWithTag("cancel_edit").performClick()
+            rule.waitUntil(10_000L) { !keyboardVisible() }
+            rule.awaitAddressControl("voice_search")
+            // A provider may exist but still be unable to recognize the current language.
+            // The same Unavailable path as a missing service must go straight to typing.
+            rule.onNodeWithTag("voice_search").performTouchInput { click() }
+            rule.waitUntil(20_000L) { rule.onAllNodesWithTag("address_go").fetchSemanticsNodes().size == 1 }
+            rule.waitUntil(15_000L) { keyboardVisible() }
+            rule.awaitAddressControl("address_go")
+            assertEquals(3, monitor.attempts)
+            assertNull(monitor.settingsRequest)
+            rule.onNodeWithTag("voice_dialog").assertDoesNotExist()
+            rule.onNodeWithTag("address_bar").assertIsFocused().performTextInput("输入法语音")
+            rule.onNodeWithTag("address_bar").assertTextEquals("输入法语音")
+            val fallback = main { host.currentSnapshot() }
+            assertEquals(tab, fallback.selectedTabId)
+            assertTrue(fallback.tabs.single { it.tabId == tab }.let { it.confirmedUrl.isEmpty() && !it.loading })
+            capture("voice-keyboard", requireNotNull(ui.takeScreenshot()))
+            rule.onNodeWithTag("cancel_edit").performClick()
+            rule.waitUntil(10_000L) { !keyboardVisible() }
             instrumentation.sendStatus(0, Bundle().apply {
                 putString("voiceResult", "denied=true retry=true SpeechRecognizer=true synthetic=true editable=true sameTab=true")
+                putString("voiceFallback", "unavailable=true keyboard=true settings=false sameTab=true")
             })
         } catch (failure: Throwable) {
             instrumentation.sendStatus(0, Bundle().apply {

@@ -44,7 +44,7 @@ class DownloadOffer(val binding: ViewBindingDto, val request: DownloadRequest) {
 
 data class ReadingEntry(val url: String, val title: String, val added: Long)
 
-enum class BrowserPanel { Page, Start, Library, Downloads, Identity, Scanner }
+enum class BrowserPanel { Page, Start, Library, Downloads, Identity, Scanner, Palette, Welcome }
 
 data class BrowserUiState(
     val snapshot: BrowserSnapshotDto? = null,

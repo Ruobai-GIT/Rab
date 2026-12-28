@@ -1,9 +1,11 @@
 package dev.m0browser.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -115,7 +117,7 @@ internal class SectionSlide(initial: StartSection) {
 @Composable
 internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modifier: Modifier, onSelect: (StartSection) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Box(modifier.glass(3.dp).background(colors.onSurface.copy(.06f))
+    Box(modifier.rabGlass(CircleShape, 3.dp).background(colors.onSurface.copy(.06f))
         .selectableGroup().testTag("start_sections").scrubSections(scrub, section, onSelect)) {
         SegmentHighlight(section.ordinal, StartSection.entries.size, colors.background, 4.dp, scrub)
         Row(Modifier.fillMaxWidth()) {
@@ -124,6 +126,8 @@ internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modi
                 val active = item == section
                 val preview = scrub.position?.roundToInt() ?: scrub.pressedIndex ?: section.ordinal
                 val weight = animateFloatAsState(if (item.ordinal == preview) 1f else 0f, tween(115), label = "section icon")
+                val tint by animateColorAsState(if (item.ordinal == preview) colors.primary else colors.onSurface,
+                    tween(115, easing = SafariMotion.settle), label = "section tint")
                 Box(Modifier.weight(1f).height(48.dp).testTag(item.tag)
                     .selectable(active, source, indication = null, role = Role.Tab, onClick = { onSelect(item) }),
                     contentAlignment = Alignment.Center) {
@@ -134,7 +138,7 @@ internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modi
                             alpha = .66f + .34f * coverage
                             scaleX = .96f + (if (scrub.held) .13f else .06f) * coverage
                             scaleY = scaleX
-                        }, colors.onSurface)
+                        }, tint)
                 }
             }
         }

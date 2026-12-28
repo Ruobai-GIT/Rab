@@ -170,5 +170,62 @@ class VoiceSearchTest {
         revoked.permissionResult(true)
         revoked.listen()
         assertEquals(VoiceStatus.Denied, revoked.status.value)
+        revoked.cancel()
+        revoked.launch { throw ActivityNotFoundException() }
+        revoked.permissionResult(allowed = false, blocked = true)
+        revoked.listen()
+        assertEquals(VoiceStatus.Blocked, revoked.status.value)
+    }
+
+    @Test fun missingOrBrokenProviderTriesLocalRecognitionAtMostOnceBeforeListening() = rule.runOnIdle {
+        val messages = mutableListOf<String>()
+        val callbacks = mutableListOf<RecognitionListener>()
+        var closed = 0
+        val provider = VoiceService { callback ->
+            callbacks += callback
+            AutoCloseable { closed++; callback.onError(SpeechRecognizer.ERROR_CLIENT) }
+        }
+        var localAttempts = 0
+        val input = VoiceInput({ provider }, findOnDevice = { localAttempts++; provider }) { messages += it }
+        fun start() {
+            input.launch { throw ActivityNotFoundException() }
+            input.permissionResult(true)
+            input.listen()
+        }
+        start()
+        val broken = callbacks.single()
+        broken.onError(SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
+        assertEquals(1, closed)
+        assertEquals(1, localAttempts)
+        val result = Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("本机结果")) }
+        broken.onResults(result)
+        assertTrue(messages.isEmpty())
+        callbacks.last().onResults(result)
+        assertEquals(listOf("本机结果"), messages)
+        assertEquals(2, closed)
+        start()
+        callbacks.last().onReadyForSpeech(Bundle())
+        callbacks.last().onError(SpeechRecognizer.ERROR_CLIENT)
+        assertEquals(VoiceStatus.Unavailable, input.status.value)
+        assertEquals(1, localAttempts)
+        assertEquals(3, closed)
+        val onlyLocal = VoiceInput({ null }, findOnDevice = { localAttempts++; provider }) { fail("unexpected result") }
+        onlyLocal.launch { throw ActivityNotFoundException() }
+        assertEquals(VoiceStatus.Permission, onlyLocal.status.value)
+        onlyLocal.listen()
+        assertEquals(3, callbacks.size)
+        onlyLocal.permissionResult(true)
+        onlyLocal.listen()
+        callbacks.last().onError(SpeechRecognizer.ERROR_CLIENT)
+        assertEquals(VoiceStatus.Unavailable, onlyLocal.status.value)
+        assertEquals(2, localAttempts)
+        assertEquals(4, closed)
+        start()
+        callbacks.last().onError(SpeechRecognizer.ERROR_NETWORK)
+        assertEquals(3, localAttempts)
+        callbacks.last().onError(SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+        assertEquals(VoiceStatus.Network, input.status.value)
+        assertEquals(3, localAttempts)
+        assertEquals(6, closed)
     }
 }
