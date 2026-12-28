@@ -2,6 +2,7 @@ package dev.m0browser.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -58,6 +59,7 @@ internal fun accentLabel(rgb: Int) = presets.firstOrNull { it.second == rgb }?.f
 private val spectrum = (0..12).map { Color.hsv(it * 30f, .8f, .98f) }
 
 /** Both the first run and the menu edit the same opaque RGB value. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, customize: () -> Unit, modifier: Modifier = Modifier,
     revealCustomSelection: Boolean = false) {
@@ -198,6 +200,7 @@ internal fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> 
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RabPaletteDialog(rgb: Int, preview: (Int) -> Unit, customize: () -> Unit, cancel: () -> Unit, save: () -> Unit) {
     val colors = MaterialTheme.colorScheme
