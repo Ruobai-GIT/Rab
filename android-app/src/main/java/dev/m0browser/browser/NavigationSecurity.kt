@@ -1,5 +1,19 @@
 package dev.m0browser.browser
 
+import java.util.concurrent.ConcurrentHashMap
+
+/** One navigation only. Interception runs off the UI thread and can precede onPageStarted.
+ * A worker finishing after a new navigation can only write to its old response table. */
+internal class MainFrameHttpErrors {
+    private val codes = ConcurrentHashMap<String, Int>()
+
+    fun record(url: String, status: Int) {
+        if (status >= 400) codes[url.substringBefore('#')] = status
+    }
+
+    operator fun get(url: String): Int? = codes[url.substringBefore('#')]
+}
+
 /**
  * Pure-Kotlin association of classic WebView callbacks with navigation rounds (design doc section 4.2:
  * "回调到达时不能简单套用最新序号").
@@ -107,6 +121,9 @@ class NavigationCallbackTracker {
     }
 
     fun isUrlInActiveRound(url: String?): Boolean = url != null && (url in activeUrls)
+
+    internal fun hasStartedDocument(url: String): Boolean =
+        lastStartedUrl?.substringBefore('#') == url.substringBefore('#')
 
     fun currentActiveSeq(): Long = activeSeq
 

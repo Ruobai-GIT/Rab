@@ -75,9 +75,15 @@ class BrowserHost(
         // Keep high-frequency visual progress out of browser snapshots and security decisions.
         private val progress = MutableStateFlow(0)
         var committedSeq: ULong? = null
+        @Volatile internal var httpErrors = MainFrameHttpErrors()
+            private set
         var binding: ViewBindingDto = binding
             set(value) {
-                if (field.navSeq != value.navSeq) progress.value = 0
+                if (field.navSeq != value.navSeq) {
+                    progress.value = 0
+                    committedSeq = null
+                    httpErrors = MainFrameHttpErrors()
+                }
                 field = value
             }
         val loadProgress: StateFlow<Int> get() = progress
@@ -563,6 +569,7 @@ class BrowserHost(
         )
         instances[tabId] = inst
         viewInstanceByWebView[webView] = inst
+        webView.webViewClient = M0WebViewClient(inst)
 
         container.addView(
             webView,
@@ -655,7 +662,6 @@ class BrowserHost(
         webView.isSaveEnabled = false
         webView.setSaveFromParentEnabled(false)
 
-        webView.webViewClient = M0WebViewClient(tab.tabId)
         webView.webChromeClient = M0WebChromeClient(tab.tabId)
         webView.setDownloadListener { url, agent, disposition, mime, length ->
             val inst = viewInstanceByWebView[webView] ?: return@setDownloadListener
@@ -779,19 +785,37 @@ class BrowserHost(
         }
     }
 
-    private inner class M0WebViewClient(private val expectedTabId: String) : WebViewClient() {
+    private inner class M0WebViewClient(private val bound: ViewInstance) : WebViewClient() {
         private fun liveInstance(view: WebView): ViewInstance? {
             val inst = viewInstanceByWebView[view] ?: return null
-            if (inst.destroyed || inst.tabId != expectedTabId) return null
+            if (inst.destroyed || inst !== bound) return null
             return inst
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            if (!request.isForMainFrame && (view as RabWebView).extensions.blocks(request.url)) {
+            // Capture the current round before the loader does any work. Never access
+            // the UI thread's view map or mutate WebView state from this callback.
+            val errors = if (request.isForMainFrame) bound.httpErrors else null
+            if (errors == null && (view as RabWebView).extensions.blocks(request.url)) {
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked by Rab",
                     mapOf("Cache-Control" to "no-store"), java.io.ByteArrayInputStream(byteArrayOf()))
             }
-            return assetLoader.shouldInterceptRequest(request.url)
+            val response = assetLoader.shouldInterceptRequest(request.url) ?: return null
+            errors?.record(request.url.toString(), response.statusCode)
+            return response
+        }
+
+        // Both an intercepted error response and a network HTTP error can render HTML.
+        // Tell the core before it can record a successful visit or allow form access.
+        private fun applyHttpError(inst: ViewInstance, url: String) {
+            val status = inst.httpErrors[url] ?: return
+            if (inst.lastManualError != null || inst.sslErrorPending) return
+            inst.committedSeq = null
+            (inst.webView as RabWebView).allowForms(null, cancelPrevious = true)
+            inst.lastManualError = "服务器返回 HTTP $status"
+            bridge.applyPageEvent(inst.binding, "main_frame_http_error", url, "", status, false)
+            val extra = NavigationSecurityPolicy.securityBadgeForUrl(url)
+            emitPageState(inst, "${inst.lastManualError}：$url" + if (extra.isNotEmpty()) "（$extra）" else "")
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -867,6 +891,7 @@ class BrowserHost(
             }
             // WebView itself commits submitted login forms. Do not commit unrelated
             // navigations (reload, typed URL, redirects or history traversal).
+            inst.committedSeq = null
             (view as RabWebView).allowForms(null, cancelPrevious = !NavigationSecurityPolicy.isHttps(url))
             applyExtensions(inst, url)
             try {
@@ -878,6 +903,8 @@ class BrowserHost(
                 }
                 inst.lastManualError = null
                 inst.sslErrorPending = false
+                applyHttpError(inst, url)
+                if (inst.lastManualError != null) return
                 val prevTop = (inst.navStartTopUrl.ifBlank { inst.lastTopUrl }).takeIf {
                     NavigationSecurityPolicy.isHttps(it) || NavigationSecurityPolicy.isHttp(it)
                 }
@@ -890,14 +917,19 @@ class BrowserHost(
             val inst = liveInstance(view) ?: return
             if (url.isNullOrBlank() || !NavigationSecurityPolicy.isWebUrl(url)) return
             val seq = inst.callbackTracker.resolveForUrlEvent(url, view.url) ?: return
+            if (seq.toULong() != inst.binding.navSeq) return
             try {
+                applyHttpError(inst, url)
                 val delta = bridge.applyPageEvent(inst.binding.copy(navSeq = seq.toULong()), "page_commit_visible", url, "", 0, false)
                 if (delta.activeNavSeq == inst.binding.navSeq) {
                     inst.lastTopUrl = delta.confirmedUrl.ifBlank { url }
-                    inst.committedSeq = inst.binding.navSeq
                     // HTTP errors can also render a document. Only a new navigation
                     // clears its failure, never a late visual commit of that same page.
-                    if (inst.lastManualError != null || inst.sslErrorPending) return
+                    if (inst.lastManualError != null || inst.sslErrorPending) {
+                        emitState(source = inst)
+                        return
+                    }
+                    inst.committedSeq = inst.binding.navSeq
                     BrowserIdentity.applyDesktopViewport(view, url)
                     applyExtensions(inst, inst.lastTopUrl)
                     updateForms(inst)
@@ -913,13 +945,15 @@ class BrowserHost(
             val topUrl = if (!url.isNullOrBlank()) url else view.url ?: return
             if (!NavigationSecurityPolicy.isWebUrl(topUrl)) return
             val seq = inst.callbackTracker.resolveForUrlEvent(topUrl, view.url) ?: return
+            if (seq.toULong() != inst.binding.navSeq) return
             try {
+                applyHttpError(inst, topUrl)
                 val delta = bridge.applyPageEvent(inst.binding.copy(navSeq = seq.toULong()), "page_finished", topUrl, "", 0, false)
                 if (delta.persistedVisitCount > 0u) {
                     synchronized(listeners) { listeners.toList() }.forEach { it.onVisitRecorded() }
                 }
                 if (delta.activeNavSeq != inst.binding.navSeq) return
-                if (inst.lastManualError == null) {
+                if (inst.lastManualError == null && !inst.sslErrorPending) {
                     inst.lastTopUrl = topUrl
                     inst.committedSeq = inst.binding.navSeq
                     BrowserIdentity.applyDesktopViewport(view, topUrl)
@@ -966,15 +1000,15 @@ class BrowserHost(
             val u = request.url.toString()
             try {
                 if (request.isForMainFrame) {
-                    (view as RabWebView).allowForms(null, cancelPrevious = true)
-                    val seq = inst.callbackTracker.resolveForUrlEvent(u, view.url)
-                    inst.lastManualError = "服务器返回 HTTP ${errorResponse.statusCode}"
-                    if (seq != null) {
-                        bridge.applyPageEvent(inst.binding.copy(navSeq = seq.toULong()), "main_frame_http_error", u, "", errorResponse.statusCode, false)
+                    val seq = inst.callbackTracker.resolveForUrlEvent(u, view.url) ?: return
+                    if (seq.toULong() != inst.binding.navSeq) return
+                    inst.httpErrors.record(u, errorResponse.statusCode)
+                    // A failure delivered before page_started would make the core
+                    // treat that start as a new navigation. Let start/commit consume it.
+                    if (inst.callbackTracker.hasStartedDocument(u) ||
+                        (inst.committedSeq == inst.binding.navSeq && view.url == u)) {
+                        applyHttpError(inst, u)
                     }
-                    val extra = NavigationSecurityPolicy.securityBadgeForUrl(u)
-                    emitPageState(inst, "${inst.lastManualError}：$u" + if (extra.isNotEmpty()) "（$extra）" else "")
-                    return
                 } else {
                     bridge.applyPageEvent(inst.binding, "subresource_error", u, "", errorResponse.statusCode, false)
                 }
@@ -1209,7 +1243,7 @@ class BrowserHost(
             bridge.unbindView(tabId, inst.binding.viewId)
         } catch (_: Throwable) {
         }
-        if (saveBundle && inst.mode == 0) {
+        if (saveBundle && inst.mode == 0 && inst.lastManualError == null && !inst.sslErrorPending) {
             try {
                 val b = Bundle()
                 inst.webView.saveState(b)

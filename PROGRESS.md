@@ -4,6 +4,7 @@
 
 - 新版引导将图标中的紫色箭头独立绘制，沿弧线飞入，停稳后衔接原图。引导和设置加入纯白、纯黑预设。底栏减少短页面误抬起，增加新闻图片和边框横向变化检测，避免纹理被拉成竖条。
 - 新增 [账号与密码](README.md#账号与密码) 和 [浏览器插件](README.md#浏览器插件)。普通 HTTPS 网页使用 Android 自动填充，支持手动请求保存。插件支持本地规则导入、网站范围、停用和卸载。无痕标签停用这两项功能。测试用自动填充服务仅打入测试 APK，在 GitHub API 35 模拟器中临时启用并恢复设置。
+- [构建 76](https://github.com/Ruobai-GIT/Rab/actions/runs/52347810182) 在三个系统上均发现 404 文档显示后恢复自动填充的问题。现在按导航轮次和文档地址记录主页面 HTTP 错误。回归覆盖本地拦截的 404、先于页面开始回调的 503、重新选择标签、迟到的旧页面错误、图片加载失败与同一网址再次成功加载。
 - [构建 73](https://github.com/Ruobai-GIT/Rab/actions/runs/52288488397) 和 [复测 34](https://github.com/Ruobai-GIT/Rab/actions/runs/52290022555) 均通过，上一版 [Rab 0.2.73](https://github.com/Ruobai-GIT/Rab/releases/tag/v0.2.73) 作为本轮同签名覆盖升级基线。
 
 - 仓库已更名为 [Rab](https://github.com/Ruobai-GIT/Rab)。应用包名仍为 `dev.m0browser`。本分支的安装包和验收方法见 [README](README.md#下载安装)。

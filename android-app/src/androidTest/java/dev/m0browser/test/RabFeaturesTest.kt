@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -30,6 +32,18 @@ class RabFeaturesTest {
     private var initialForms = true
     private fun <T> main(body: () -> T) = M0TestSupport.runOnMainSyncReturn(body)
     private fun node(tag: String) = rule.onNodeWithTag(tag)
+    private fun reportServerError(view: RabWebView, targetUrl: String) {
+        val request = object : WebResourceRequest {
+            override fun getUrl(): Uri = Uri.parse(targetUrl)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+        val response = WebResourceResponse("text/html", "UTF-8", 503, "Unavailable", emptyMap(), null)
+        view.webViewClient.onReceivedHttpError(view, request, response)
+    }
     private fun tap(tag: String) {
         node(tag).performScrollTo().assertIsDisplayed().performClick()
         rule.waitForIdle()
@@ -117,11 +131,38 @@ class RabFeaturesTest {
         rule.waitForIdle()
         M0TestSupport.awaitDraw(field)
         assertTrue("HTTP errors must not restore form access at visual commit", excluded())
+        assertEquals("服务器返回 HTTP 404", main { first.lastManualError })
+        main { host.selectTab(second.tabId); host.selectTab(first.tabId); host.setAutofillEnabled(true) }
+        assertTrue("Reselecting an error page must not enable forms", excluded())
         assertFalse(main { host.requestFormSave(first.tabId, first.binding.navSeq) })
         M0TestSupport.loadUrlBlocking(host, first.tabId, fixture)
         M0TestSupport.waitUntil("autofill restored on the next successful page") {
             rule.waitForIdle()
             main { field.acceptsForms() }
+        }
+        main { reportServerError(field, TestPages.BASE + "http404.html") }
+        assertTrue("A late error from the last page must be ignored", main { field.acceptsForms() })
+        // Exercise the platform callback arriving before page start for a URL that
+        // normally succeeds, independently of the asset loader's own error handling.
+        val early = TestPages.BASE + "p9873.html"
+        main {
+            host.submitAddressInput(first.tabId, early)
+            reportServerError(field, early)
+        }
+        M0TestSupport.waitForJsTrue(host, first.tabId, "document.title === 'Page9873'", "early 503 document")
+        M0TestSupport.awaitDraw(field)
+        assertTrue("Early network HTTP error lost after start", excluded())
+        assertEquals("服务器返回 HTTP 503", main { first.lastManualError })
+        M0TestSupport.loadUrlBlocking(host, first.tabId, TestPages.BASE + "subresource404.html")
+        M0TestSupport.waitForJsTrue(host, first.tabId, "document.images[0].complete", "missing image completed")
+        M0TestSupport.waitUntil("a missing image must not disable a successful page") {
+            rule.waitForIdle()
+            main { field.acceptsForms() && first.lastManualError == null }
+        }
+        M0TestSupport.loadUrlBlocking(host, first.tabId, early)
+        M0TestSupport.waitUntil("same URL successful in a new round") {
+            rule.waitForIdle()
+            main { field.acceptsForms() && first.lastManualError == null }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             val secret = visit(1)
