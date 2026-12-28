@@ -7,6 +7,9 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import android.view.WindowManager
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -21,6 +24,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Runs first, against a fresh installation on each disposable emulator. All
  * subsequent test classes see the same completed first-run state as a user. */
@@ -46,14 +51,52 @@ class RabWelcomeTest {
         node("menu_more").performScrollTo()
         tap("menu_more")
     }
-    private fun shot(name: String, target: SemanticsNodeInteraction = rule.onRoot()) {
+    // Compose can be idle before the emulator has a readable window buffer.
+    // Wait on the real renderer without moving the paused Compose test clock.
+    private fun windowFrame(name: String): Bitmap {
+        val window = rule.activity.window
+        val handler = Handler(Looper.getMainLooper())
+        repeat(2) { attempt ->
+            val committed = CountDownLatch(1)
+            rule.runOnIdle {
+                val decor = window.decorView
+                decor.viewTreeObserver.registerFrameCommitCallback {
+                    decor.postOnAnimation { committed.countDown() }
+                }
+                decor.invalidate()
+            }
+            assertTrue("Window frame for $name", committed.await(10, TimeUnit.SECONDS))
+            val ready = CountDownLatch(1)
+            var status = PixelCopy.ERROR_UNKNOWN
+            val image = rule.runOnIdle {
+                check(window === rule.activity.window)
+                check(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+                check(rule.activity.hostForTest().currentSnapshot().tabs.none { it.mode == 1u })
+                val decor = window.decorView
+                val bitmap = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+                PixelCopy.request(window, bitmap, { status = it; ready.countDown() }, handler)
+                bitmap
+            }
+            assertTrue("PixelCopy callback for $name", ready.await(10, TimeUnit.SECONDS))
+            if (status == PixelCopy.SUCCESS) return image
+            image.recycle()
+            // Only retry a transient read of the same frame. Never advance
+            // time, repeat a gesture, accept a blank image or skip a sample.
+            if (attempt > 0 || (status != PixelCopy.ERROR_TIMEOUT && status != PixelCopy.ERROR_SOURCE_NO_DATA)) {
+                error("PixelCopy failed for $name with status $status")
+            }
+            println("Waiting for a new buffer for $name after PixelCopy status $status")
+        }
+        error("No window frame for $name")
+    }
+    private fun shot(name: String, target: SemanticsNodeInteraction? = null) {
         if (!capture) return
         rule.waitForIdle()
         rule.runOnIdle {
             check(rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
             check(rule.activity.hostForTest().currentSnapshot().tabs.none { it.mode == 1u })
         }
-        val image = target.captureToImage().asAndroidBitmap()
+        val image = if (target == null) windowFrame(name) else target.captureToImage().asAndroidBitmap()
         try {
             File(reports, "welcome-" + name + ".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { image.recycle() }

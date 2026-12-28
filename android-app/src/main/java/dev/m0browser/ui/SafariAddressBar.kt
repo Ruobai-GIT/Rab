@@ -21,9 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,8 +40,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.SoftwareKeyboardControllerCompat
 import dev.m0browser.BrowserUiState
 import dev.m0browser.browser.NavigationSecurityPolicy
+import kotlinx.coroutines.flow.first
 import kotlin.math.abs
 
 internal val CompactAddressHeight = 34.dp
@@ -299,15 +304,32 @@ private fun androidx.compose.foundation.layout.RowScope.AddressEditor(
     val requester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val colors = MaterialTheme.colorScheme
-    LaunchedEffect(Unit) {
+    val window = LocalWindowInfo.current
+    val view = LocalView.current
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(requester) {
+        if (!dictationKeyboard) {
+            requester.requestFocus()
+            keyboard?.show()
+            return@LaunchedEffect
+        }
+        // A voice dialog owns a separate Android window. With animations off,
+        // the editor can be composed before that window releases input focus.
+        // Wait for the handoff, then let BasicTextField attach its connection.
+        // Leaving the editor cancels this one-shot request, including on Back.
+        withFrameNanos { }
+        snapshotFlow { window.isWindowFocused }.first { it }
         requester.requestFocus()
-        keyboard?.show()
+        withFrameNanos { }
+        if (focused && view.hasWindowFocus() && view.isAttachedToWindow) {
+            SoftwareKeyboardControllerCompat(view).show()
+        }
     }
     // Retain the TextFieldValue (including the IME composing range) until the actual click/IME
     // action. A touch down, a late title callback or a new commit must not erase the draft.
     BasicTextField(
         value = draft, onValueChange = onDraft,
-        modifier = Modifier.weight(1f).focusRequester(requester)
+        modifier = Modifier.weight(1f).focusRequester(requester).onFocusChanged { focused = it.hasFocus }
             .testTag("address_bar").semantics { contentDescription = "地址栏" },
         singleLine = true,
         textStyle = TextStyle(fontSize = 17.sp, color = colors.onSurface, textDirection = TextDirection.Ltr),
