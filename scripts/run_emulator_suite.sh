@@ -76,8 +76,43 @@ restore_keyboard() {
   previous_ime=''
 }
 
+# On the Google 16 KiB image with WebView 133, sampled ART Metrics Background
+# threads can crash in KernelSupportsUffd inside the renderer. ART reloads this
+# volatile property at fork. Leave system_server, the sandbox and the APK alone.
+unset previous_art_mods
+configure_art_metrics() {
+  local info=test-results/instrument-BridgeReleaseTest.log
+  [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k && "$serial" =~ ^emulator-[0-9]+$ &&
+     "$(tr -d '\r' < test-results/sdk.txt)" == 36 &&
+     "$(tr -d '\r' < test-results/cpu_abi.txt)" == x86_64 &&
+     "$(tr -d '\r' < test-results/page_size.txt)" == PAGE_SIZE=16384 ]] || return 0
+  grep -Fq '"device": "emu64xa16k"' "$info" || return 0
+  grep -Fq '"webViewPackage": "com.google.android.webview 133.0.6943.137"' "$info" || return 0
+  local prop=dalvik.vm.metrics.reporting-mods override original
+  override=$(adb_cmd shell getprop persist.device_config.runtime_native.metrics.reporting-mods | tr -d '\r')
+  original=$(adb_cmd shell getprop "$prop" | tr -d '\r')
+  printf 'property=%s\nbefore=%s\nserver=%s\n' "$prop" "$original" "$override" > test-results/art-metrics.txt
+  # Never override a lab policy. An empty property selects ART's default sampling rate.
+  [[ -z "$override" && "$original" =~ ^[0-9]*$ && "$original" != 0 ]] || return 0
+  previous_art_mods=$original
+  adb_cmd shell su 0 setprop "$prop" 0
+  [[ "$(adb_cmd shell getprop "$prop" | tr -d '\r')" == 0 ]]
+  echo 'active=0' | tee -a test-results/art-metrics.txt
+}
+
+restore_art_metrics() {
+  [[ -v previous_art_mods ]] || return 0
+  local prop=dalvik.vm.metrics.reporting-mods restored
+  adb_cmd shell "su 0 setprop $prop '$previous_art_mods'" || return 1
+  restored=$(adb_cmd shell getprop "$prop" | tr -d '\r') || return 1
+  echo "restored=$restored" >> test-results/art-metrics.txt
+  [[ "$restored" == "$previous_art_mods" ]] || return 1
+  unset previous_art_mods
+}
+
 collect_reports() {
   if [ "${DEVICE_DISCONNECTED:-0}" = 1 ]; then return; fi
+  restore_art_metrics || echo "Unable to restore ART metrics setting" >&2
   restore_keyboard || echo "Unable to restore keyboard setting" >&2
   echo "=== Collecting device reports ==="
   mkdir -p test-results/device-info
@@ -291,7 +326,7 @@ run_class() {
   # Keep the last test name and crash messages on the host even when the emulator exits.
   local trace_pid=''
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    "$ADB_BIN" logcat -v threadtime TestRunner:I AndroidRuntime:E libc:F DEBUG:F '*:S' \
+    "$ADB_BIN" logcat -v threadtime TestRunner:I AndroidRuntime:E libc:F DEBUG:F cr_seccomp:E chromium:E '*:S' \
       > "${log%.log}-runner.txt" 2>&1 &
     trace_pid=$!
   fi
@@ -303,36 +338,25 @@ run_class() {
     wait "$trace_pid" 2>/dev/null || true
   fi
   set -e
-  if [ "$rc" -ne 0 ] || ! grep -q "OK (" "$log"; then
+  if [[ -v previous_art_mods ]] && grep -Fq 'art::KernelSupportsUffd()' "${log%.log}-runner.txt"; then
+    echo "::error::ART renderer crash in $cls despite the emulator telemetry setting"
+    record_failure "ART renderer crash in $cls"
+  fi
+  if [ "$rc" -ne 0 ] || ! grep -Eq '^OK [(][1-9][0-9]* tests?[)]' "$log"; then
     echo "FAILED class $cls (exit=$rc)"
     require_device_after_failure "$cls"
     save_failure_context "$cls"
-    # Only retry a proven WebView 133 / ART metrics renderer death. Keep the
-    # first failure and require every method in the affected class to pass.
-    local first=test-results/webview-metrics-first-attempt
-    if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k && "$rc" == 0 &&
-          ( "$cls" == StorageAndNetworkBoundaryTest || "$cls" == BrowserIdentityTest ) && ! -e "$first" ]] &&
-        python3 scripts/is_webview_metrics_crash.py "$log" "test-results/failure-$cls-logcat.txt"; then
-      mkdir "$first"
-      mv "$log" "${log%.log}-runner.txt" test-results/failure-"$cls"-* "$first/"
-      echo "::warning::WebView 133 metrics renderer crash on API 36. Retrying $cls once with the original assertions."
-      adb_cmd shell am force-stop dev.m0browser
-      run_class "$cls" "$@"
-      if [[ "$cls" == BrowserIdentityTest ]]; then
-        if ! grep -q '^OK (4 tests)' "$log" || ! grep -q 'backgroundDraftPreserved=true desktop=true' "$log" ||
-            ! grep -q 'backgroundDraftPreserved=true desktop=false' "$log"; then
-          record_failure "incomplete $cls after WebView renderer crash"
-        fi
-      elif ! grep -q '^OK (2 tests)' "$log" || ! grep -q '"t03_extended_report"' "$log" ||
-          ! grep -q '"a14_network_report"' "$log"; then
-        record_failure "incomplete $cls after WebView renderer crash"
-      fi
-      return
-    fi
     run_with_timeout 20 "$ADB_BIN" logcat -d -t 600 AndroidRuntime:E ActivityManager:E libc:F DEBUG:F '*:S' | tee -a "$log" || true
     record_failure "class $cls (exit=$rc)"
     adb_cmd shell am force-stop dev.m0browser || true
     sleep 2
+  elif [[ "$cls" == BrowserIdentityTest ]]; then
+    grep -q 'backgroundDraftPreserved=true desktop=true' "$log" &&
+      grep -q 'backgroundDraftPreserved=true desktop=false' "$log" ||
+      record_failure "missing desktop or mobile draft report in $cls"
+  elif [[ "$cls" == StorageAndNetworkBoundaryTest ]]; then
+    grep -q '"t03_extended_report"' "$log" && grep -q '"a14_network_report"' "$log" ||
+      record_failure "missing storage or network report in $cls"
   fi
 }
 
@@ -428,6 +452,7 @@ fi
 
 # T10: minified, non-debuggable Release + JNA/UniFFI + SQLite + 16KB ELF + ABI/page-size check.
 run_class "BridgeReleaseTest" -e expectPageSize "$EXPECT_PAGE_SIZE" -e expectAbi "$EXPECT_ABI"
+configure_art_metrics
 
 # On API 36+, Android 16 can silently run non-16KB-aligned native libraries in "page-size compat mode"
 # instead of failing to load them. Verify our app is NOT in compat mode so 16KB support is genuine.
@@ -519,6 +544,9 @@ elif [ "$SUITE" = "api29" ]; then
   # On API 29 (no MULTI_PROFILE), T04 still verifies capability refusal + T01/T02 cold restore safety.
   run_class "TabRestoreAndRecoveryTest"
 fi
+
+# Restore the image setting before checking normal process-death behavior.
+restore_art_metrics
 
 # External real SIGKILL tests run LAST (they intentionally kill the app process and restart adbd).
 # Failure in A08/A09 is fatal for the suite.

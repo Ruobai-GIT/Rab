@@ -1,13 +1,21 @@
-# Rust Android 浏览器 · 当前开发进度报告
+# Rab 开发进度
 
-> **2026-12-26 · feat/safari-ui 分支补充**
-> 本分支已接入 Safari 风格浏览界面和应用内多线程下载。T09 的下载部分支持用户确认、分段校验、重名保存、进度通知、暂停续传和取消。无痕任务按会话隔离，保存到系统下载目录的成品会保留。详见 [使用说明与限制](README.md#safari-分支的内置下载器) 和 [模拟器测试](android-app/src/androidTest/java/dev/m0browser/test/DownloadTest.kt)。下文记录 12 月 24 日的 M0 基线，其中“下载未实现”和“阻止一切下载”仅适用于该基线。指定文档提供方、登录态或 POST 下载及摄像头和麦克风授权仍未实现。
+## 2026-12-28 · feat/safari-ui
+
+- 仓库已更名为 [Rab](https://github.com/Ruobai-GIT/Rab)。应用包名仍为 `dev.m0browser`。本分支的安装包和验收方法见 [README](README.md#下载安装)。
+- 起始引导支持跳过、选色和可取消的默认浏览器请求。页面菜单从地址栏按钮展开，“更多”收纳主题色、浏览器标识和引导重放。已支持双指捏合、卡片拖动排序、顶部栏目滑选、电脑模式和相机或相册扫码。
+- 语音输入支持系统和设备端识别，服务不可用时回到键盘。相机和麦克风仅按浏览器功能申请，网页媒体权限另行处理。内置下载器支持 [1–16 路并发和断点续传](README.md#内置下载器)，仍不支持登录态、POST 或指定文档提供方下载。
+- [构建 70](https://github.com/Ruobai-GIT/Rab/actions/runs/52231309045) 和 [复测 31](https://github.com/Ruobai-GIT/Rab/actions/runs/52235351277) 在 Android 16 的不同界面测试中记录到 WebView 133 渲染进程的 ART 指标线程异常。本轮将采样处理限定在对应的 GitHub 镜像中，去掉按用例重试，保留界面断言。验收结果以[分支工作流](https://github.com/Ruobai-GIT/Rab/actions?query=branch%3Afeat%2Fsafari-ui)为准。
+
+## 2026-12-24 · M0 历史基线
+
+> 下文保留当时的进度、文件名和交付记录。旧版下载链接及未实现功能清单仅供追溯，当前功能与更新方式见 [Rab 使用说明](README.md)。
 
 > **记录时间**：2026-12-24（UTC）  
 > **对应方案**：《Rust-Android-浏览器方案.md》v0.2（工程设计稿；**原方案文件未做任何修改**）  
-> **代码仓库**：<https://github.com/Ruobai-GIT/rust-android-browser>（分支 `main`；本轮修复分支 `fix/m0-security-round2`）  
+> **代码仓库**：<https://github.com/Ruobai-GIT/Rab>（分支 `main`；本轮修复分支 `fix/m0-security-round2`）
 > **最新验证提交**：见第 0 节（M0 第二轮安全修复：代码定稿 `667dbaa5ba8b66a00cd621d02b6c9de4b9c519c5`，合并入 `main` 后的精确 merge commit SHA 以 PR 页面及 Release `m0-preview` 正文记录的提交 SHA 为准（提交内无法预知其自身哈希）；上一轮 M0 基线 `1b94b898`、地址栏修复基线 `0841abc`）  
-> **全绿 CI 记录**：GitHub Actions Run [`51568819863`](https://github.com/Ruobai-GIT/rust-android-browser/actions/runs/51568819863)，**6/6 Job 全部 `success`**（`FINAL_CONCLUSION=success`）  
+> **全绿 CI 记录**：GitHub Actions Run [`51568819863`](https://github.com/Ruobai-GIT/Rab/actions/runs/51568819863)，**6/6 Job 全部 `success`**（`FINAL_CONCLUSION=success`）
 > **真机反馈**：用户已在真机上确认 **“可以输入了”**（地址栏网址/关键词输入与打开恢复可用）。  
 > **结论速览**：**M0 技术验证已通过核心验证项并在固定 Release 发布预览包；M1 日常浏览已完成大部分主干功能，部分子项仍未做或只在模拟器部分覆盖；M2 的文件选择规则、无痕生命周期已验证主干，下载与运行时权限未实现；M3 发布前条件（T09、T12、双 ABI 真机、正式签名等）尚未达成。**
 
@@ -29,8 +37,8 @@
 - **修改前 vs 修改后行为（重点差异）**：基线 `1b94b898` 删除 `pref_store`、盲删非 `Default` 的 `Profile N`、删除返回无闭环、SQLite 直接覆盖 `.bak`；中间态 `99be398` 虽已不盲删，但在 `pref_store` 缺省 `counter` 时遗留物理孤儿目录仍报测试 PASS（假阳性）并在新会话 `setProfile` 撞号重试时污染 Chromium 注册表。修改后：预初始化严格 Fail-Closed，后置注册表对账在实时注册表交叉确认下清掉孤儿物理目录，清不掉则拒绝开新无痕，A08/T04 显式断言物理目录消失与 C 目录全新创建。
 - **测试命令与测试结果**：
   - 本地 Windows x86_64：Rust `cargo test --locked --workspace` 全过、`cargo clippy ... -D warnings` 0 告警；本地 WHPX 模拟器 API 35（WebView 124，`full`）、API 29（WebView 74，`api29`）、API 36 `google_apis_ps16k`（WebView 133，真实 `PAGE_SIZE=16384` 且 `pageSizeCompat=0`）三个矩阵在最终代码上全部实测 **`failureCount=0 / PASS`**（含加严后的 A08 外部 shell `kill -9` 主进程、A09 外部 shell `kill -9` 渲染进程而宿主存活原地验证、T04 物理目录清理断言、16 项 `M0Round2SecurityTest`）。完整测试命令见《M0_REGRESSION_REPORT.md》§2.1。
-  - 云端 GitHub Actions 与合并详情：代码定稿提交 `667dbaa` 通过 `workflow_dispatch` 验证于 Run [`51724571025`](https://github.com/Ruobai-GIT/rust-android-browser/actions/runs/51724571025)；随后经 Pull Request 合并入 `main`，触发 push 到 `main` 的完整 CI（含 `publish-preview-apk` 自动发布）。
-  - Release 预览 APK 直链：<https://github.com/Ruobai-GIT/rust-android-browser/releases/download/m0-preview/rust-browser-m0.apk>（固定预览证书 SHA-256 `4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609`；Release 正文由 CI 自动写入对应 `main` 提交 SHA，APK 文件本身 SHA-256 与精确更新时间以桌面交付报告中的实测核对记录为准）。
+  - 云端 GitHub Actions 与合并详情：代码定稿提交 `667dbaa` 通过 `workflow_dispatch` 验证于 Run [`51724571025`](https://github.com/Ruobai-GIT/Rab/actions/runs/51724571025)；随后经 Pull Request 合并入 `main`，触发 push 到 `main` 的完整 CI（含 `publish-preview-apk` 自动发布）。
+  - Release 预览 APK 直链：<https://github.com/Ruobai-GIT/Rab/releases/download/m0-preview/rust-browser-m0.apk>（固定预览证书 SHA-256 `4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609`；Release 正文由 CI 自动写入对应 `main` 提交 SHA，APK 文件本身 SHA-256 与精确更新时间以桌面交付报告中的实测核对记录为准）。
 - **M0 安全验收最终结论（严格 PASS / BLOCKED / FAIL）**：
   - PrivateProfileJanitor 安全性：**PASS**；Profile 生命周期：**PASS**；普通与无痕隔离：**PASS**；真实进程死亡：**PASS**；Rust/Kotlin 一致性：**PASS**；SQLite 崩溃恢复：**PASS**；网络安全边界：**PASS**；Release 构建：**PASS**。
   - ARM64 兼容性：**BLOCKED**（静态交叉编译与 ARM64 原生库 16KB 对齐/依赖闭包 PASS，但 ARM64 模拟器/真机运行无可用环境）。
@@ -49,7 +57,7 @@
 | Release 构建形态 | R8 混淆 + 资源压缩 + **非 debuggable**（`isDebuggable = false`） | 包名 `dev.m0browser`，`minSdk=29`，`targetSdk=35`，`versionName=0.1.0` |
 | 安装包 ABI | `arm64-v8a` + `x86_64`（64 位双 ABI） | 原生 `.so` 16KB ELF `PT_LOAD` 对齐 + APK ZIP 16KB 对齐检查通过 |
 | 签名方式 | **固定预览签名密钥**（存于 GitHub Secrets） | 证书 SHA-256 `4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609`；后续 CI 版本可直接覆盖升级 |
-| 最新可直接安装的 APK | `m0-preview` Release 中的 `rust-browser-m0.apk`（单文件，非 zip） | 直链：<https://github.com/Ruobai-GIT/rust-android-browser/releases/download/m0-preview/rust-browser-m0.apk> |
+| 最新可直接安装的 APK | `m0-preview` Release 中的 `rust-browser-m0.apk`（单文件，非 zip） | 直链：<https://github.com/Ruobai-GIT/Rab/releases/download/m0-preview/rust-browser-m0.apk> |
 | 最新全绿 CI 包 SHA-256 | `ab737d412dcb74c45cbb3352b93107087eadd29af356edf89537b0553aff83e2` | 大小 `22,112,342` 字节（约 21.08 MiB）；本机副本已放在 `C:\Users\Administrator\Downloads\rust-browser-m0.apk` |
 | 未完成的核心功能 | 下载管理、相机/麦克风运行时授权、弹窗新标签、内页 `tel:`/`mailto:` 确认、内容过滤 | 见第 6、10 节 |
 | 尚未覆盖的验证环境 | `arm64-v8a` 真机完整自动化套件、Pixel 与国产真机 T03/T04、TalkBack/分屏/无障碍完整遍历、整机断电测试 | 见第 8、10 节 |
@@ -71,7 +79,7 @@ GitHub Actions 的 `upload-artifact` 会把上传的一组 CI 内部产物**自�
 ### 2.2 下载与升级规则
 
 - **固定下载链接**（永远指向最近一次全绿构建）：
-  `https://github.com/Ruobai-GIT/rust-android-browser/releases/download/m0-preview/rust-browser-m0.apk`
+  `https://github.com/Ruobai-GIT/Rab/releases/download/m0-preview/rust-browser-m0.apk`
 - **自动发布机制**：工作流 `.github/workflows/m0.yml` 的第 4 个 Job `publish-preview-apk` 只有在 `rust-tests`、`build-release` 和全部 3 个 `emulator-tests` 矩阵都 `success` 后才运行。它会先用 `keytool` 与 `apksigner` 校验产物签名证书指纹与预览密钥一致，再用 `softprops/action-gh-release@v2` 覆盖更新 `m0-preview` Release 中的 `rust-browser-m0.apk`。
 - **签名一致性**：
   - GitHub Secrets 中保存了 `M0_KEYSTORE_BASE64`、`M0_KEYSTORE_PASSWORD`、`M0_KEY_ALIAS`、`M0_KEY_PASSWORD`。CI 构建时还原到临时目录并通过环境变量 `M0_KEYSTORE_FILE` 注入 Gradle `signingConfigs.debug`，使**主 APK 和 androidTest APK 使用同一把固定预览密钥**（测试包与被测包签名必须一致才能安装运行）。
