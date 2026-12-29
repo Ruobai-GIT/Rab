@@ -30,9 +30,18 @@ class EmulatorPasswordVaultTest {
     private fun enterFixturePin() {
         M0TestSupport.waitUntil("system credential entry", 15_000) {
             val root = instrumentation.uiAutomation.rootInActiveWindow
-            root != null && root.packageName?.toString() in setOf("com.android.settings", "com.android.systemui") &&
-                (root.findAccessibilityNodeInfosByViewId("com.android.settings:id/password_entry").any { it.isVisibleToUser } ||
-                    root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/pinEntry").any { it.isVisibleToUser })
+            if (root == null || root.packageName?.toString() !in setOf("com.android.settings", "com.android.systemui")) {
+                false
+            } else {
+                val entry = listOf("com.android.settings:id/password_entry", "com.android.systemui:id/pinEntry",
+                    "com.android.systemui:id/lockPassword").asSequence()
+                    .flatMap { root.findAccessibilityNodeInfosByViewId(it).asSequence() }
+                    .firstOrNull { it.isVisibleToUser && it.isEnabled }
+                entry?.let {
+                    if (!it.isFocused) it.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS)
+                    it.isFocused
+                } == true
+            }
         }
         shell("input text 624891")
         shell("input keyevent 66")
