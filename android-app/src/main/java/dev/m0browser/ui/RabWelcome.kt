@@ -141,7 +141,10 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
                 scale(stride, stride, pivot = Offset.Zero) { translate(-1f, -1f) { drawLayer(lights) } }
             }
         })
-        val safe = Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.safeDrawing)
+        // Text input belongs to the separate color dialog. Keep this page
+        // stationary while its keyboard opens, rotates and finishes closing.
+        val safe = Modifier.align(Alignment.Center)
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
             .widthIn(max = if (wide) 902.dp else 510.dp).fillMaxSize()
             .padding(horizontal = if (wide) 28.dp else 21.dp).graphicsLayer {
                 alpha = 1f - ease(depart.value, 0f, .32f)
