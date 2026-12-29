@@ -56,16 +56,19 @@ class RabWelcomeTest {
     private fun windowFrame(name: String): Bitmap {
         val window = rule.activity.window
         val handler = Handler(Looper.getMainLooper())
+        var needBuffer = true
         repeat(2) { attempt ->
-            val committed = CountDownLatch(1)
-            rule.runOnIdle {
-                val decor = window.decorView
-                decor.viewTreeObserver.registerFrameCommitCallback {
-                    decor.postOnAnimation { committed.countDown() }
+            if (needBuffer) {
+                val committed = CountDownLatch(1)
+                rule.runOnIdle {
+                    val decor = window.decorView
+                    decor.viewTreeObserver.registerFrameCommitCallback {
+                        decor.postOnAnimation { committed.countDown() }
+                    }
+                    decor.invalidate()
                 }
-                decor.invalidate()
+                assertTrue("Window frame for $name", committed.await(10, TimeUnit.SECONDS))
             }
-            assertTrue("Window frame for $name", committed.await(10, TimeUnit.SECONDS))
             val ready = CountDownLatch(1)
             var status = PixelCopy.ERROR_UNKNOWN
             val image = rule.runOnIdle {
@@ -85,7 +88,10 @@ class RabWelcomeTest {
             if (attempt > 0 || (status != PixelCopy.ERROR_TIMEOUT && status != PixelCopy.ERROR_SOURCE_NO_DATA)) {
                 error("PixelCopy failed for $name with status $status")
             }
-            println("Waiting for a new buffer for $name after PixelCopy status $status")
+            // A timed-out GPU fence can still signal. Invalidating here would
+            // enqueue another expensive frame and start a fresh fence wait.
+            needBuffer = status == PixelCopy.ERROR_SOURCE_NO_DATA
+            println("Retrying $name after PixelCopy status $status, redraw=$needBuffer")
         }
         error("No window frame for $name")
     }

@@ -2,15 +2,19 @@ package dev.m0browser.ui
 
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalContext
 import dev.m0browser.BrowserPanel
 import dev.m0browser.BrowserUiState
@@ -49,17 +53,25 @@ internal fun RabAppearance(
     CompositionLocalProvider(LocalRabAccent provides rgb) {
         Box(Modifier.fillMaxSize()) {
             // Keep the selected page, scroll positions and host intact throughout the handoff.
-            Box(Modifier.fillMaxSize().blockWhen(covered)) { browser(role, covered) }
+            Box(Modifier.fillMaxSize().blockWhen(covered).drawWithContent {
+                // Avoid redrawing a full WebView and glass controls behind an
+                // opaque welcome page. The very first exit frame needs them.
+                if (!welcome || !visible.currentState || !visible.isIdle) drawContent()
+            }) { browser(role, covered) }
             if (palette && !covered) SafariTheme(state.selectedTab?.mode == 1u) {
                 RabPaletteDialog(rgb, { choice = it }, { mixing = true }, model::dismissPanel) { save(false) }
             }
             // Replays begin over the current page. Settle the backdrop before
             // the opening needle becomes bright enough to overlap page text.
             AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(128, easing = SafariMotion.settle)),
-                exit = fadeOut(tween(355, easing = SafariMotion.edit))) {
+                exit = ExitTransition.None) {
+                // Link removal to the last revealed pixel. With system animations
+                // disabled the same transition completes in one step.
+                val depart = transition.animateFloat(transitionSpec = { tween(368, easing = LinearEasing) },
+                    label = "open browser through dial") { if (it == EnterExitState.PostExit) 1f else 0f }
                 SafariSystemBars(privateMode = false)
                 SafariTheme(privateMode = false) {
-                    RabWelcome(role, rgb, { choice = it }, { mixing = true }, closing = !welcome,
+                    RabWelcome(role, rgb, { choice = it }, { mixing = true }, depart, closing = !welcome,
                         finish = { if (welcome) save(true) })
                 }
             }

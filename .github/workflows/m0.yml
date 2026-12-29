@@ -147,7 +147,8 @@ jobs:
   emulator-tests:
     needs: build-release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Only the full suite captures every animation frame and runs the device fixtures.
+    timeout-minutes: ${{ matrix.suite == 'full' && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:

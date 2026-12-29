@@ -14,6 +14,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private const val SETTINGS = TestPages.BASE + "p9911.html"
 private const val MORE = TestPages.BASE + "p9912.html?section=more"
@@ -60,17 +62,31 @@ class WindowLinkTest {
             var go = document.getElementById('go'); $action
         """.trimIndent())
         M0TestSupport.awaitDraw(web)
-        val down = SystemClock.uptimeMillis()
-        fun send(eventType: Int) = main {
-            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), eventType, web.width * .5f, web.height * .35f, 0)
-            try {
-                event.source = InputDevice.SOURCE_TOUCHSCREEN
-                assertTrue(web.dispatchTouchEvent(event))
-            } finally { event.recycle() }
+        // Chromium has prepared the new link. Wait for its next actual draw
+        // before sending one tap, including on a newly created private view.
+        val drawn = CountDownLatch(1)
+        main {
+            web.viewTreeObserver.registerFrameCommitCallback { drawn.countDown() }
+            web.invalidate()
         }
-        send(MotionEvent.ACTION_DOWN)
-        SystemClock.sleep(65)
-        send(MotionEvent.ACTION_UP)
+        assertTrue("Window link drawn", drawn.await(10, TimeUnit.SECONDS))
+        rule.waitForIdle()
+        main {
+            check(web.isShown && web.hasWindowFocus() && web === host.getViewInstance(id)?.webView)
+            // Keep both events in one main-thread turn so a busy emulator
+            // cannot stretch a 65 ms tap into a long press.
+            val up = SystemClock.uptimeMillis()
+            val down = up - 65L
+            fun send(eventType: Int, at: Long) {
+                val event = MotionEvent.obtain(down, at, eventType, web.width * .5f, web.height * .35f, 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    assertTrue(web.dispatchTouchEvent(event))
+                } finally { event.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN, down)
+            send(MotionEvent.ACTION_UP, up)
+        }
     }
 
     @Test fun moreLinkAndScriptOpenInTheSameTabAndBackReturnsToSettings() {

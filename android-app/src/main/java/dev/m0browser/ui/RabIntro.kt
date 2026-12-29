@@ -2,6 +2,8 @@ package dev.m0browser.ui
 
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** One clock, in animator-scaled milliseconds. Coordinates are fractions of
  * the dial, so the same path fits the compact and landscape layouts. */
@@ -53,5 +55,27 @@ internal object RabIntro {
         val t = ms.coerceIn(Launch, Dock)
         val chord = point(t + Stride) - point(t - Stride)
         return atan2(chord.y, chord.x) * 57.29578f
+    }
+
+    const val Pitch = 47f
+    const val Roll = -10f
+    fun tilt(ms: Float) = 1f - ease(ms, 570f, 1330f)
+
+    // Read the bearing in the tilted dial's plane. Zero is six o'clock.
+    // As the needle cuts inside the rim, let its reflection carry on around
+    // the glass. Both arrive together, without retracing the final markings.
+    fun sweep(ms: Float): Float {
+        if (ms >= Dock) return 1f
+        val flat = tilt(ms)
+        val roll = -Roll * flat * .017453292f
+        val p = point(ms)
+        val c = cos(roll)
+        val s = sin(roll)
+        val x = p.x * c - p.y * s
+        val y = (p.y * c + p.x * s) / cos(Pitch * flat * .017453292f)
+        val turns = atan2(x, y) / 6.2831855f
+        val tracked = if (turns < 0f && p.x < 0f) turns + 1f else turns.coerceAtLeast(0f)
+        val release = ease(ms, 936f, 1168f)
+        return tracked + (ease(ms, 225f, Dock) - tracked) * release
     }
 }

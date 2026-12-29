@@ -2,6 +2,7 @@ package dev.m0browser.test
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.Bundle
+import android.view.KeyCharacterMap
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.autofill.AutofillManager
 import android.webkit.WebResourceResponse
@@ -42,12 +43,14 @@ class EmulatorAutofillTest {
             }
             // Only this local fixture ever receives synthetic input. An empty form
             // action target outside the test origin would invalidate this exercise.
+            val user = "testuser"
+            val password = "syntheticinput"
             val html = """<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
                 <style>body{margin:0;padding-top:10vw}input,button{display:block;width:80vw;height:14vw;
                 margin:0 auto 6vw;box-sizing:border-box;font-size:18px}</style>
                 <form method="post" action="p9882.html">
-                <input id="username" name="username" autocomplete="username">
-                <input id="password" name="password" type="password" autocomplete="current-password">
+                <input id="username" name="username" autocomplete="username" required minlength="${user.length}">
+                <input id="password" name="password" type="password" autocomplete="current-password" required minlength="${password.length}">
                 <button type="submit">Sign in</button></form>"""
             TestPages.setTestResponseOverrideForInstrumentation { path ->
                 if (path.trimStart('/') == "rab-form.html") WebResourceResponse("text/html", "UTF-8", html.byteInputStream()) else null
@@ -70,15 +73,28 @@ class EmulatorAutofillTest {
                 rule.onRoot().performTouchInput { click(point) }
             }
             fun windows() = ui.windows.mapNotNull { it.root }
+            // The system suggestion popup can own the physical keyboard focus.
+            // Send the synthetic keystrokes to the local WebView's editor and
+            // wait for HTML constraint validation, without reading field values.
+            fun typeFixture(text: String) {
+                val keys = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+                val events = requireNotNull(keys.getEvents(text.toCharArray()))
+                main {
+                    check(web.url == TestPages.BASE + "rab-form.html" && web.isShown && web.hasFocus())
+                    for (event in events) web.dispatchKeyEvent(event)
+                }
+                M0TestSupport.waitForJsTrue(host, tab,
+                    "document.activeElement.matches('input:valid')", "completed local test field")
+            }
             tap(.17f)
             M0TestSupport.waitForJsTrue(host, tab, "document.activeElement.id === 'username'", "focused synthetic account")
             M0TestSupport.waitUntil("system autofill suggestion for local form", 15_000L) {
                 windows().any { root -> root.findAccessibilityNodeInfosByText("Rab synthetic account").any { it.isVisibleToUser } }
             }
-            instrumentation.sendStringSync("testuser")
+            typeFixture(user)
             tap(.37f)
             M0TestSupport.waitForJsTrue(host, tab, "document.activeElement.id === 'password'", "focused synthetic password")
-            instrumentation.sendStringSync("syntheticinput")
+            typeFixture(password)
             instrumentation.waitForIdleSync()
             tap(.57f)
             M0TestSupport.waitUntil("local form submitted") { main { web.url == TestPages.BASE + "p9882.html" } }

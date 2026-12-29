@@ -60,7 +60,8 @@ jobs:
   emulator-tests:
     if: '!inputs.camera_only'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Leave time for the full suite, the in-place upgrade and evidence collection.
+    timeout-minutes: ${{ matrix.suite == 'full' && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:
