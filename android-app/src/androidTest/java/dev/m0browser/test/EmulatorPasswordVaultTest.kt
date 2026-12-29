@@ -82,12 +82,22 @@ class EmulatorPasswordVaultTest {
             M0TestSupport.waitForJsTrue(host, tab,
                 "document.readyState==='complete' && document.forms.length===1 && location.origin==='${TestPages.ORIGIN}'",
                 "synthetic HTTPS form loaded")
-            M0TestSupport.waitUntil("selected document shown and committed", 20_000) { main {
-                val inst = host.getViewInstance(tab) ?: return@main false
-                inst.webView.isShown && inst.webView.hasWindowFocus() && inst.committedSeq == inst.binding.navSeq &&
-                    host.getSelectedViewInstance() === inst && inst.lastManualError == null &&
-                    host.currentSnapshot().tabs.any { it.tabId == tab && !it.loading }
-            } }
+            M0TestSupport.waitUntil("selected document shown and committed", 20_000) {
+                // Drive the test clock through AndroidView.update before reading visibility.
+                rule.waitForIdle()
+                main {
+                    val inst = requireNotNull(host.getViewInstance(tab))
+                    val current = host.currentSnapshot().tabs.single { it.isSelected }
+                    check(current.tabId == tab && !current.loading && current.confirmedUrl == page &&
+                        inst.webView.isShown && inst.webView.hasWindowFocus() &&
+                        inst.committedSeq == inst.binding.navSeq && inst.lastManualError == null) {
+                        "selected=" + (current.tabId == tab) + " loading=" + current.loading +
+                            " committed=" + (current.confirmedUrl == page) + " visible=" + inst.webView.isShown +
+                            " focused=" + inst.webView.hasWindowFocus() + " error=" + (inst.lastManualError != null)
+                    }
+                    true
+                }
+            }
             M0TestSupport.waitForJsTrue(host, tab, "!!window.__rabCredentialDocument", "password hook installed")
             val view = main { host.getViewInstance(tab)!!.webView }
             main { view.visibility = android.view.View.INVISIBLE }

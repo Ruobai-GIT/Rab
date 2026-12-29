@@ -73,6 +73,7 @@ class SafariUiTest {
 
     private val host get() = rule.activity.hostForTest()
     private val initialIds = mutableSetOf<String>()
+    private val scrollBookmarks = mutableListOf<String>()
     private lateinit var tabId: String
 
     @Before
@@ -89,6 +90,10 @@ class SafariUiTest {
 
     @After
     fun closeCreatedTabs() {
+        if (scrollBookmarks.isNotEmpty()) {
+            val bridge = M0TestSupport.app().getBrowserBridgeBlocking(timeoutMs = 10_000L)
+            scrollBookmarks.forEach(bridge::removeBookmark)
+        }
         if (!::tabId.isInitialized) return
         M0TestSupport.runOnMainSync {
             host.currentSnapshot().tabs.filterNot { it.tabId in initialIds }.forEach { host.closeTab(it.tabId) }
@@ -99,6 +104,18 @@ class SafariUiTest {
         if (tag == "cancel_edit") rule.awaitAddressControl(tag)
         rule.onNodeWithTag(tag).assertIsEnabled().performClick()
         rule.waitForIdle()
+    }
+
+    private fun prepareScrollableStartPage() {
+        val bridge = M0TestSupport.app().getBrowserBridgeBlocking(timeoutMs = 10_000L)
+        val key = java.util.UUID.randomUUID().toString()
+        repeat(12) { index ->
+            scrollBookmarks += bridge.addFavorite("https://scroll.example.test/$key/$index", "示例 "+(index + 1))
+        }
+        M0TestSupport.runOnMainSync {
+            androidx.lifecycle.ViewModelProvider(rule.activity)[dev.m0browser.BrowserViewModel::class.java].refreshLibrary()
+        }
+        rule.waitUntil(10_000L) { rule.onAllNodesWithTag("favorite_tile").fetchSemanticsNodes().size == 12 }
     }
 
     private fun pageAction(tag: String) {
@@ -221,6 +238,7 @@ class SafariUiTest {
 
     @Test
     fun startSectionsNavigateInPlaceAndRestoreScrollAndFocus() {
+        prepareScrollableStartPage()
         val sections = listOf("start_home", "library", "reading", "history")
         // Compare the window positions of the controls and the backdrop independently.
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow
@@ -2116,6 +2134,7 @@ class SafariUiTest {
         assertTrue(back.height >= 48f * density - 1f && tabs.height >= 48f * density - 1f)
         rule.onNodeWithTag("voice_search").assertIsDisplayed()
         rule.onNodeWithTag("customize_start").assertIsDisplayed()
+        prepareScrollableStartPage()
         val favorites = rule.onAllNodesWithTag("favorite_tile").fetchSemanticsNodes()
         assertTrue(favorites.size >= 4)
         val firstLine = favorites.first().boundsInRoot.top
@@ -2287,6 +2306,13 @@ class SafariUiTest {
 
     @Test
     fun startCardCanBeClosedAndRestoredInSettings() {
+        frame("70-home-compact")
+        val density = rule.activity.resources.displayMetrics.density
+        val customize = rule.onNodeWithTag("customize_start").fetchSemanticsNode().boundsInRoot
+        val close = rule.onNodeWithTag("dismiss_intro").fetchSemanticsNode().boundsInRoot
+        assertTrue(customize.height >= 48 * density - 1 && close.height >= 48 * density - 1)
+        assertTrue(customize.right <= close.left || close.right <= customize.left)
+        assertEquals(customize.center.y, close.center.y, 1f)
         click("customize_start")
         rule.onNodeWithText("自定起始页提示").assertIsDisplayed()
         rule.onNodeWithText("完成").performClick()

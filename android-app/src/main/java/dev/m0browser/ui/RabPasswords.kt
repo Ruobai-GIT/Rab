@@ -78,7 +78,7 @@ internal fun RabPasswords(state: BrowserUiState, model: BrowserViewModel) {
             Text("保存到 Rab", Modifier.weight(1f), fontSize = 16.sp)
             Switch(vaultEnabled, null, enabled = normal)
         }
-        SettingsNote("账号和密码加密保存在此设备。查看、管理或填充前需验证锁屏密码，退到后台或 30 秒后锁定。没有云同步，卸载应用会丢失密码库。")
+        SettingsNote("仅在本机加密保存，卸载后无法恢复。使用前需验证锁屏密码，切到后台或 30 秒后自动锁定。")
         vault.error?.let { SettingsNote(it, Modifier.testTag("vault_error")) }
         if (vaultEnabled && normal) {
             SheetAction(if (vault.busy) "正在验证…" else if (vault.unlocked) "重新验证并刷新账号" else "解锁密码库",
@@ -136,7 +136,7 @@ internal fun RabPasswords(state: BrowserUiState, model: BrowserViewModel) {
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
-        SettingsNote("系统自动填充独立于 Rab 本机密码库。两者均限普通 HTTPS 网页，无痕停用。旧版 WebView 不支持自动保存识别时，可手动保存表单。填入后由你自行确认登录。")
+        SettingsNote("系统自动填充与本机密码库相互独立，仅用于普通标签页中的 HTTPS 网页。")
     }
     vault.secret?.let { secret -> RabGlassAlertDialog(onDismissRequest = model::hidePassword, secure = true,
         title = { Text("已保存的密码") }, text = { Column { Text(secret.origin); Text(secret.username); Text(secret.password) } },

@@ -152,9 +152,9 @@ private fun HomeContent(
         }
         if (prefs.favorites) {
             item(key = "favorites") {
-                Row(Modifier.fillMaxWidth().padding(top = if (prefs.intro) 19.dp else 0.dp),
+                Row(Modifier.fillMaxWidth().padding(top = if (prefs.intro) 12.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("个人收藏", fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                    Text("个人收藏", fontWeight = FontWeight.SemiBold, fontSize = 20.sp,
                         modifier = Modifier.weight(1f), color = colors.onBackground)
                     GlyphButton(SafariIcons.Plus, "添加个人收藏", Modifier.testTag("add_favorite"), size = 18.dp, onClick = onAdd)
                 }
@@ -180,14 +180,7 @@ private fun HomeContent(
             }
         }
         if (prefs.privacy) item(key = "privacy") {
-            SectionTitle("隐私报告")
-            Row(Modifier.fillMaxWidth().rabGlassInset(RoundedCornerShape(16.dp))
-                .padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Icon(SafariIcons.Shield, null, Modifier.size(23.dp), colors.onSurface)
-                Text("已限制网页访问本机文件，并阻止 HTTPS 网页加载不安全内容。",
-                    color = colors.onSurface, fontSize = 15.sp, lineHeight = 21.sp)
-            }
+            StartPrivacyReport()
         }
         if (prefs.frequent && frequent.isNotEmpty()) {
             item {
@@ -223,7 +216,7 @@ private fun HomeContent(
                 }
             }
         }
-        item {
+        if (!prefs.intro) item {
             Box(Modifier.padding(vertical = 26.dp).rabGlass(CircleShape, 2.dp)) {
                 Row(Modifier.testTag("edit_start").safariTap(onClick = edit).padding(horizontal = 20.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -237,8 +230,21 @@ private fun HomeContent(
 }
 
 @Composable
+internal fun StartPrivacyReport() {
+    val colors = MaterialTheme.colorScheme
+    SectionTitle("隐私报告")
+    Row(Modifier.fillMaxWidth().rabGlassInset(RoundedCornerShape(16.dp))
+        .padding(horizontal = 15.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(SafariIcons.Shield, null, Modifier.size(21.dp), colors.onSurfaceVariant)
+        Text("已限制网页访问本机文件，并阻止 HTTPS 网页加载不安全内容。",
+            color = colors.onSurface, fontSize = 15.sp, lineHeight = 21.sp)
+    }
+}
+
+@Composable
 private fun SectionTitle(title: String) {
-    Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = MaterialTheme.colorScheme.onBackground,
+    Text(title, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = MaterialTheme.colorScheme.onBackground,
         modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 11.dp))
 }
 

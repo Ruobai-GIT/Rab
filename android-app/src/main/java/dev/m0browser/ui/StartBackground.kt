@@ -109,11 +109,11 @@ internal fun StartSettings(prefs: StartPreferences, onDone: () -> Unit) {
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("编辑起始页", fontWeight = FontWeight.Bold, fontSize = 22.sp, modifier = Modifier.weight(1f))
+            Text("编辑起始页", fontWeight = FontWeight.SemiBold, fontSize = 20.sp, modifier = Modifier.weight(1f))
             TextButton(onClick = onDone) { Text("完成", fontSize = 17.sp) }
         }
         Column(Modifier.fillMaxWidth().padding(top = 6.dp)
-            .rabGlassInset(RoundedCornerShape(21.dp)).padding(horizontal = 14.dp, vertical = 4.dp)) {
+            .rabGlassInset(RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 4.dp)) {
             SettingToggle("自定起始页提示", prefs.intro) { prefs.intro = it; prefs.save() }
             SettingToggle("个人收藏", prefs.favorites) { prefs.favorites = it; prefs.save() }
             AnimatedVisibility(visible = prefs.favorites, modifier = Modifier.blockWhen(!prefs.favorites),
@@ -169,7 +169,7 @@ internal fun StartSettings(prefs: StartPreferences, onDone: () -> Unit) {
 private fun SettingToggle(label: String, value: Boolean, update: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(value, role = Role.Switch, onValueChange = update),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 16.sp, modifier = Modifier.weight(1f))
         Switch(checked = value, onCheckedChange = null)
     }
 }

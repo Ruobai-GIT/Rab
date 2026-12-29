@@ -444,9 +444,9 @@ private fun StartPagePreview(prefs: StartPreferences, favorites: List<Site>, sec
                 }
                 if (prefs.intro) StartIntroduction()
                 if (prefs.favorites) {
-                    Row(Modifier.fillMaxWidth().padding(top = if (prefs.intro) 19.dp else 0.dp).height(48.dp),
+                    Row(Modifier.fillMaxWidth().padding(top = if (prefs.intro) 12.dp else 0.dp).height(48.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text("个人收藏", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("个人收藏", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
                         Icon(SafariIcons.Plus, null, Modifier.size(48.dp).padding(15.dp))
                     }
                     favorites.take(columns * 2).chunked(columns).forEach { row ->
@@ -462,11 +462,7 @@ private fun StartPagePreview(prefs: StartPreferences, favorites: List<Site>, sec
                         }
                     }
                 }
-                if (!prefs.intro && prefs.privacy) {
-                    Text("隐私报告", Modifier.padding(top = 18.dp, bottom = 11.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Icon(SafariIcons.Shield, null, Modifier.fillMaxWidth().rabGlass(RoundedCornerShape(20.dp))
-                        .padding(18.dp).height(26.dp), tint = colors.onSurfaceVariant)
-                }
+                if (prefs.privacy) StartPrivacyReport()
             }
         }
     }

@@ -17,7 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -271,8 +271,8 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
     var confirm by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().fillMaxHeight(.78f).testTag("downloads_panel")) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (privateMode) "无痕下载" else "下载项目", Modifier.weight(1f).padding(start = 6.dp), fontSize = 23.sp,
-                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (privateMode) "无痕下载" else "下载项目", Modifier.weight(1f).padding(start = 6.dp), fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!privateMode) CompositionLocalProvider(LocalContentColor provides colors.primary) {
                 GlyphButton(SafariIcons.Sliders, "下载设置", Modifier.testTag("download_settings"), size = 21.dp) { settings = !settings }
             }
@@ -280,15 +280,15 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
                 Text("完成", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
             }
         }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
             if (settings && !privateMode) item(key = "settings") {
-                Column(Modifier.animateItem().rabGlassInset(RoundedCornerShape(18.dp)).padding(vertical = 4.dp)) {
+                Column(Modifier.animateItem().padding(vertical = 4.dp)) {
                     Threads(preferred, "默认并发线程", manager::setThreads)
-                    HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                    Text("适用于新下载。小文件或不支持分段的网站会自动减少线程。",
-                        Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = colors.onSurfaceVariant, fontSize = 14.sp)
+                    Text("只影响新下载。小文件或不支持分段时会自动减少线程。",
+                        Modifier.padding(start = 16.dp, end = 12.dp, bottom = 8.dp), color = colors.onSurfaceVariant,
+                        fontSize = 14.sp, lineHeight = 20.sp)
                     Box(Modifier.padding(start = 8.dp)) { NotificationOption() }
+                    HorizontalDivider(Modifier.padding(top = 8.dp), color = colors.onSurface.copy(.12f))
                 }
             }
             if (rows.isEmpty()) item(key = "empty") {
@@ -298,19 +298,19 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
                         Icon(SafariIcons.Download, null, Modifier.size(28.dp), colors.onSurfaceVariant)
                     }
                     Text("还没有下载项目", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium, fontSize = 17.sp)
-                    Text("下载的文件会显示在这里", Modifier.padding(horizontal = 36.dp, vertical = 8.dp),
-                        fontSize = 15.sp, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
                 }
             }
-            items(rows, key = { it.id }) { item ->
-                Box(Modifier.animateItem(placementSpec = spring(dampingRatio = .93f, stiffness = 450f))) {
+            itemsIndexed(rows, key = { _, item -> item.id }) { index, item ->
+                Column(Modifier.animateItem(placementSpec = spring(dampingRatio = .93f, stiffness = 450f))) {
+                    if (index > 0) HorizontalDivider(Modifier.padding(start = 44.dp),
+                        thickness = .5.dp, color = colors.onSurface.copy(.12f))
                     DownloadRow(item, manager) { confirm = item.id }
                 }
             }
         }
         HorizontalDivider()
         Text(if (privateMode) "会话结束后清除记录并取消未完成的任务，已下载的文件会保留。"
-            else "文件保存在系统下载目录。左滑移除记录会保留文件。",
+            else if (rows.isEmpty()) "文件会保存到系统下载目录。" else "左滑移除记录，已下载的文件仍会保留。",
             Modifier.padding(horizontal = 20.dp, vertical = 14.dp), color = colors.onSurfaceVariant, fontSize = 14.sp)
     }
     rows.find { it.id == confirm && it.state != Completed && it.state != Saving }?.let { item ->
@@ -326,7 +326,7 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
 @Composable
 private fun DownloadRow(item: DownloadItem, manager: BrowserDownloads, cancel: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(19.dp)
+    val shape = RoundedCornerShape(10.dp)
     val context = LocalContext.current
     val completed = item.state == Completed
     val remove by rememberUpdatedState { if (completed) manager.remove(item.id) else cancel() }
@@ -337,23 +337,25 @@ private fun DownloadRow(item: DownloadItem, manager: BrowserDownloads, cancel: (
     SwipeToDismissBox(state = swipe, modifier = Modifier.clip(shape).testTag("download_row"),
         enableDismissFromStartToEnd = false, enableDismissFromEndToStart = completed,
         backgroundContent = {
-            // Keep the destructive background inside the card's antialiased edge while at rest.
-            Box(Modifier.fillMaxSize().padding(1.dp).clip(shape).background(colors.error).padding(end = 20.dp), contentAlignment = Alignment.CenterEnd) {
-                Icon(SafariIcons.Trash, null, Modifier.size(21.dp), colors.onError)
+            // Paint only while the completed row is moving. At rest the sheet stays translucent.
+            if (completed && swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                Box(Modifier.fillMaxSize().background(colors.error).padding(end = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                    Icon(SafariIcons.Trash, null, Modifier.size(21.dp), colors.onError)
+                }
             }
         }) {
-        Column(Modifier.fillMaxWidth().background(colors.surface).rabGlassInset(shape).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
+        val moving = completed && swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart
+        Column(Modifier.fillMaxWidth().then(if (moving) Modifier.background(colors.surface) else Modifier)
+            .padding(start = 6.dp, end = 2.dp, top = 10.dp, bottom = 12.dp)
             .animateContentSize(tween(185, easing = SafariMotion.settle))) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val open = if (completed) Modifier.safariTap("打开文件") { openFile(context, item) } else Modifier
                 Row(Modifier.weight(1f).then(open).heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                    Box(Modifier.size(38.dp).background(colors.primary.copy(.1f), RoundedCornerShape(11.dp)),
-                        contentAlignment = Alignment.Center) {
-                        Icon(if (completed) SafariIcons.File else SafariIcons.Download, null, Modifier.size(21.dp), colors.primary)
-                    }
+                    Icon(if (completed) SafariIcons.File else SafariIcons.Download, null,
+                        Modifier.size(27.dp), colors.onSurfaceVariant)
                     Column(Modifier.weight(1f)) {
-                        Text(item.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val p = item.progress
                         val label = when (item.state) {
                             Queued -> "等待下载"
@@ -395,7 +397,7 @@ private fun ProgressDetail(item: DownloadItem) {
     val p = item.progress
     val fraction = p.fraction
     val progress = animateFloatAsState(fraction ?: 0f, tween(280, easing = SafariMotion.settle), label = "file bytes")
-    Column(Modifier.padding(top = 10.dp, end = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.padding(start = 38.dp, top = 6.dp, end = 10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         val bar = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
         if (fraction == null && item.state == Running) LinearProgressIndicator(bar, trackColor = colors.surfaceVariant)
         else LinearProgressIndicator(progress = { progress.value }, modifier = bar, trackColor = colors.surfaceVariant)
