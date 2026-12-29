@@ -79,7 +79,22 @@ class EmulatorPasswordVaultTest {
                 """.trimIndent().byteInputStream()) else null
             }
             M0TestSupport.loadUrlBlocking(host, tab, page)
+            M0TestSupport.waitForJsTrue(host, tab,
+                "document.readyState==='complete' && document.forms.length===1 && location.origin==='${TestPages.ORIGIN}'",
+                "synthetic HTTPS form loaded")
+            M0TestSupport.waitUntil("selected document shown and committed", 20_000) { main {
+                val inst = host.getViewInstance(tab) ?: return@main false
+                inst.webView.isShown && inst.webView.hasWindowFocus() && inst.committedSeq == inst.binding.navSeq &&
+                    host.getSelectedViewInstance() === inst && inst.lastManualError == null &&
+                    host.currentSnapshot().tabs.any { it.tabId == tab && !it.loading }
+            } }
             M0TestSupport.waitForJsTrue(host, tab, "!!window.__rabCredentialDocument", "password hook installed")
+            val view = main { host.getViewInstance(tab)!!.webView }
+            main { view.visibility = android.view.View.INVISIBLE }
+            try {
+                assertFalse(main { host.capturePassword() })
+                assertFalse(main { host.fillPassword(RabCredential("fixture", TestPages.ORIGIN, "fixture", "fixture")) })
+            } finally { main { view.visibility = android.view.View.VISIBLE } }
             check(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER))
             main { host.getViewInstance(tab)!!.webView.evaluateJavascript("""
                 rabCredentialSubmit.postMessage(JSON.stringify({token:'wrong-document',username:'blocked',password:'blocked'}));

@@ -13,6 +13,13 @@ import android.webkit.WebView
 internal class RabWebView(context: Context, private val privateMode: Boolean) : WebView(context) {
     private var allowedOrigin: String? = null
     val extensions = PageExtensions()
+    var onDocumentShown: (() -> Unit)? = null
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        // The document can finish while Compose still hides the start-page container.
+        if (isVisible && !privateMode) onDocumentShown?.invoke()
+    }
 
     fun allowForms(origin: String?, cancelPrevious: Boolean = false) {
         val previous = allowedOrigin

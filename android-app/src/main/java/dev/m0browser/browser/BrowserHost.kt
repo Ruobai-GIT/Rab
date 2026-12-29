@@ -583,6 +583,9 @@ class BrowserHost(
         viewInstanceByWebView[webView] = inst
         webView.webViewClient = M0WebViewClient(inst)
         installPasswordChannel(inst)
+        if (!isPrivate) (webView as RabWebView).onDocumentShown = {
+            if (!inst.destroyed && inst.committedSeq != null) refreshPasswordForm(inst)
+        }
 
         container.addView(
             webView,
@@ -712,10 +715,13 @@ class BrowserHost(
             instance.binding.navSeq == instance.committedSeq && view.visibility == android.view.View.VISIBLE
         val origin = if (eligible) webOrigin(instance.lastTopUrl)?.takeIf { it == webOrigin(view.url) } else null
         view.allowForms(origin, cancelPrevious = !autofillEnabled || instance.lastManualError != null || instance.sslErrorPending)
-        if (passwordPageEligible(instance)) {
-            val source = requireNotNull(webOrigin(instance.lastTopUrl))
-            view.evaluateJavascript(RabPasswordPage.install(source, instance.passwordToken), null)
-        }
+        refreshPasswordForm(instance)
+    }
+
+    private fun refreshPasswordForm(instance: ViewInstance) {
+        if (!passwordPageEligible(instance)) return
+        val source = webOrigin(instance.lastTopUrl) ?: return
+        instance.webView.evaluateJavascript(RabPasswordPage.install(source, instance.passwordToken), null)
     }
 
     fun setVaultEnabled(enabled: Boolean) {
@@ -727,7 +733,8 @@ class BrowserHost(
     private fun passwordPageEligible(inst: ViewInstance): Boolean = vaultEnabled && inst.mode == 0 &&
         getSelectedViewInstance() === inst && !inst.destroyed && inst.committedSeq == inst.binding.navSeq &&
         inst.lastManualError == null && !inst.sslErrorPending && inst.webView.isShown &&
-        NavigationSecurityPolicy.isHttps(inst.lastTopUrl) && webOrigin(inst.lastTopUrl) == webOrigin(inst.webView.url) &&
+        inst.webView.isAttachedToWindow && inst.webView.windowVisibility == android.view.View.VISIBLE &&
+        NavigationSecurityPolicy.isHttps(inst.lastTopUrl) && webOrigin(inst.lastTopUrl)?.let { it == webOrigin(inst.webView.url) } == true &&
         bridge.snapshot().tabs.any { it.tabId == inst.tabId && !it.loading }
 
     private fun installPasswordChannel(inst: ViewInstance) {
