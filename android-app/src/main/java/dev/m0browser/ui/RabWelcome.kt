@@ -4,14 +4,11 @@ import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -44,7 +41,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -57,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import dev.m0browser.ui.RabIntro.ease
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** This layer remains mounted across all three steps. The dial, the pools of
@@ -76,7 +76,11 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
         }
     }
     val dial = remember { mutableStateOf<Offset?>(null) }
-    val position = animateFloatAsState(step.toFloat(), tween(465, easing = SafariMotion.travel), label = "compass position")
+    // A tap on Back can arrive halfway through the rise. Keep its velocity
+    // and brake before descending, without bouncing past either resting point.
+    val position = animateFloatAsState(step.toFloat(),
+        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 400f),
+        visibilityThreshold = .001f, label = "compass position")
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .4f
     val accent = animateColorAsState(colors.primary, tween(320, easing = SafariMotion.settle), label = "welcome tint")
@@ -136,7 +140,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
                 advance = { if (step < 2) step++ }, finish = finish)
         }
         val body: @Composable () -> Unit = {
-            WelcomeBody(step, compact, rgb, choose, customize, intro.asState(), role)
+            WelcomeBody(step, compact, rgb, choose, customize, intro.asState(), position, role)
         }
         if (wide) {
             Row(safe, verticalAlignment = Alignment.CenterVertically,
@@ -226,7 +230,7 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
         val settle = ease(ms, 1300f, 1450f) - ease(ms, 1450f, 1740f)
         translationY = size.height * .16f * near
         scaleX = (1f + .074f * near + .014f * settle - .14f * ease(depart.value, 0f, .32f)) *
-            (1f - .12f * (1f - abs(position.value - 1f)))
+            (1f - .12f * paletteAmount(position.value))
         scaleY = scaleX
     }, contentAlignment = Alignment.Center) {
         CompassDial(intro, position, accent)
@@ -234,39 +238,66 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
     }
 }
 
+private fun paletteAmount(position: Float) = (1f - abs(position - 1f)).coerceIn(0f, 1f)
+
+/** The palette sits below the two shorter pages. Roll each text band with the
+ * dial, joining the two measured edges so different line counts never overlap.
+ * Reading position in layout also lets Back retrace a partly completed turn. */
+@Composable
+private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifier,
+    text: @Composable (Int) -> Unit) {
+    val outer by remember(position) { derivedStateOf { if (position.value > 1f) 2 else 0 } }
+    Layout(modifier = modifier.fillMaxWidth().clipToBounds(), content = {
+        Box(Modifier.blockWhen(step != outer), contentAlignment = Alignment.Center) { text(outer) }
+        Box(Modifier.blockWhen(step != 1), contentAlignment = Alignment.Center) { text(1) }
+    }) { slots, bounds ->
+        val t = paletteAmount(position.value)
+        val upper = if (t < 1f) slots[0].measure(bounds) else null
+        val lower = if (t > 0f) slots[1].measure(bounds) else null
+        val upperHeight = upper?.height ?: 0
+        val seam = upperHeight * (1f - t)
+        val height = (seam + (lower?.height ?: 0) * t).roundToInt()
+        layout(bounds.maxWidth, height) {
+            upper?.placeWithLayer(0, 0) {
+                translationY = seam - upperHeight
+                alpha = 1f - t * t
+            }
+            lower?.placeWithLayer(0, 0) {
+                translationY = seam
+                alpha = t * (2f - t)
+            }
+        }
+    }
+}
+
 @Composable
 private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> Unit, customize: () -> Unit,
-    intro: State<Float>, role: RabBrowserRole) {
+    intro: State<Float>, position: State<Float>, role: RabBrowserRole) {
     val colors = MaterialTheme.colorScheme
-    AnimatedContent(step, modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter, transitionSpec = {
-        val sign = if (targetState > initialState) 1 else -1
-        // The dial lifts with the changing page height. Keep the horizontal
-        // distance short and overlap the fades so the title never goes dark.
-        val arrival = slideInHorizontally(tween(390, 40, SafariMotion.settle)) { it * sign / 9 } +
-            fadeIn(tween(205, 76, SafariMotion.settle))
-        val departure = slideOutHorizontally(tween(200, easing = SafariMotion.edit)) { -it * sign / 8 } +
-            fadeOut(tween(152, easing = LinearEasing))
-        (arrival togetherWith departure).using(SizeTransform(clip = false) { _, _ ->
-            tween(465, easing = SafariMotion.travel)
-        })
-    }, label = "welcome page") { target ->
-        Column(Modifier.fillMaxWidth().blockWhen(target != step).padding(vertical = if (compact) 5.dp else 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            val title = when (target) {
+    val padding = if (compact) 5.dp else 12.dp
+    Column(Modifier.fillMaxWidth().padding(vertical = padding), horizontalAlignment = Alignment.CenterHorizontally) {
+        WelcomeTextBand(step, position, Modifier.graphicsLayer {
+            val t = ease(intro.value, 1270f, 1680f)
+            alpha = t
+            translationY = 15.dp.toPx() * (1f - t)
+            scaleX = .965f + .035f * t
+            scaleY = scaleX
+        }) { page ->
+            val title = when (page) {
                 0 -> "欢迎使用 Rab"
                 1 -> "选择主题色"
                 else -> if (role.isDefault) "一切就绪" else "用 Rab 打开链接"
             }
-            Text(title, Modifier.graphicsLayer {
-                val t = ease(intro.value, 1270f, 1680f)
-                alpha = t
-                translationY = 15.dp.toPx() * (1f - t)
-                scaleX = .965f + .035f * t
-                scaleY = scaleX
-            }.testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
+            Text(title, Modifier.testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
                 color = colors.onBackground, fontSize = if (compact) 26.sp else 32.sp, lineHeight = if (compact) 32.sp else 40.sp,
                 letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            val subtitle = when (target) {
+        }
+        WelcomeTextBand(step, position, Modifier.padding(horizontal = 6.dp, vertical = padding).graphicsLayer {
+            val t = ease(intro.value, 1390f, 1810f)
+            alpha = t
+            translationY = 12.dp.toPx() * (1f - t)
+        }) { page ->
+            val subtitle = when (page) {
                 0 -> "轻点地址栏，开始探索。\n双指捏拢，查看所有标签页。"
                 1 -> "以后也可以在“更多”里更改。"
                 else -> when {
@@ -275,15 +306,26 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                     else -> "设为默认后，其他应用中的网页链接\n会在 Rab 中打开。"
                 }
             }
-            Text(subtitle, modifier = Modifier.graphicsLayer {
-                val t = ease(intro.value, 1390f, 1810f)
-                alpha = t
-                translationY = 12.dp.toPx() * (1f - t)
-            }.padding(horizontal = 6.dp, vertical = if (compact) 5.dp else 12.dp),
-                color = colors.onSurfaceVariant, fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
-            if (target == 1) RabPalette(rgb, choose, customize, Modifier.widthIn(max = 382.dp).padding(top = if (compact) 2.dp else 10.dp)
+            Text(subtitle, Modifier.testTag("welcome_subtitle"), color = colors.onSurfaceVariant,
+                fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
+        }
+        val shown by remember(position) { derivedStateOf { paletteAmount(position.value) > 0f } }
+        val ready by remember(position) { derivedStateOf { position.value == 1f } }
+        if (step == 1 || shown) {
+            // Measure the card at its final size. Changing only the allocated
+            // space keeps the swatches round and the shadow clear of the crop.
+            RabPalette(rgb, choose, customize, Modifier.widthIn(max = 382.dp).blockWhen(step != 1 || !ready)
+                .layout { measurable, constraints ->
+                    val card = measurable.measure(constraints)
+                    val height = (card.height * paletteAmount(position.value)).roundToInt()
+                    layout(card.width, height) { if (height > 0) card.place(0, 0) }
+                }.glassLayer {
+                    val t = paletteAmount(position.value)
+                    alpha = ease(t, .08f, .93f)
+                    translationY = (1f - t) * 12.dp.toPx()
+                }.padding(top = if (compact) 2.dp else 10.dp)
                 .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true),
-                revealCustomSelection = target == step && !transition.isRunning)
+                revealCustomSelection = step == 1 && ready)
         }
     }
 }
@@ -339,7 +381,7 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
             // moves in. The two lines travel together without overlapping.
             AnimatedContent(action, Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center,
                 transitionSpec = {
-                    val direction = if (step < 2) -1 else 1
+                    val direction = if (step < 2) 1 else -1
                     val slide = tween<IntOffset>(235, easing = SafariMotion.edit)
                     (slideInVertically(slide) { it * direction } togetherWith
                         slideOutVertically(slide) { -it * direction }).using(null)

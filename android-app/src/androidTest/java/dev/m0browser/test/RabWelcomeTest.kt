@@ -107,6 +107,18 @@ class RabWelcomeTest {
             File(reports, "welcome-" + name + ".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { image.recycle() }
     }
+    private fun checkRollingText() {
+        for (tag in listOf("welcome_title", "welcome_subtitle")) {
+            // Only the current label should be announced. Inspect the drawn
+            // bounds of both labels in the unmerged tree during the handoff.
+            node(tag).assertExists()
+            val parts = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes()
+                .map { it.boundsInRoot }.sortedBy { it.top }
+            assertEquals(tag, 2, parts.size)
+            assertTrue("Empty $tag during turn", parts.all { it.height > 1f })
+            assertEquals("Unmatched $tag edges", parts[0].bottom, parts[1].top, 1f)
+        }
+    }
     private fun sample(tag: String, phase: String, duration: Int, interval: Int = 32) {
         if (!capture || !ValueAnimator.areAnimatorsEnabled()) return tap(tag)
         rule.mainClock.autoAdvance = false
@@ -122,11 +134,52 @@ class RabWelcomeTest {
                     node("welcome_next").assertIsDisplayed().assertTextEquals("继续")
                     node("welcome_logo").assertIsDisplayed()
                     node("welcome_default").assertDoesNotExist()
+                    node("welcome_title").assertTextEquals("选择主题色")
+                    node("accent_0").assertDoesNotExist()
                 }
+                if ((phase == "02-palette" || phase == "05-role") && t == 128) checkRollingText()
                 shot(phase + "-" + t.toString().padStart(4, '0'))
             }
         } finally { rule.mainClock.autoAdvance = true }
         rule.waitForIdle()
+    }
+    private fun reversePaletteTurn() {
+        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return
+        fun logoWidth() = node("welcome_logo").fetchSemanticsNode().boundsInRoot.width
+        val atRest = logoWidth()
+        val originalAccent = settings.getInt("accent", 0)
+        rule.mainClock.autoAdvance = false
+        try {
+            node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeBy(160)
+            val turning = logoWidth()
+            assertTrue("Dial should be between stops", turning < atRest && turning > atRest * .88f)
+            shot("15-return-0000")
+            // A second tap during travel must not jump to the browser role.
+            node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
+            node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
+            var previous = turning
+            for (ms in 32..512 step 32) {
+                rule.mainClock.advanceTimeBy(32)
+                val width = logoWidth()
+                // The first sample includes the tap and braking from the
+                // original velocity. It must stay well short of either stop.
+                if (ms == 32) {
+                    assertTrue("Unexpected jump on Back", kotlin.math.abs(width - turning) <= atRest * .025f)
+                } else {
+                    assertTrue("Dial reversed direction at $ms", width >= previous - 1f && width <= atRest + 1f)
+                }
+                previous = width
+                shot("15-return-" + ms.toString().padStart(4, '0'))
+            }
+            assertEquals(atRest, previous, 1f)
+        } finally { rule.mainClock.autoAdvance = true }
+        rule.waitForIdle()
+        node("welcome_title").assertTextEquals("欢迎使用 Rab")
+        node("welcome_skip").assertIsDisplayed()
+        node("accent_0").assertDoesNotExist()
+        assertEquals(originalAccent, settings.getInt("accent", 0))
+        assertFalse(settings.getBoolean("welcomed", false))
     }
     private fun ready() {
         M0TestSupport.waitUntil("browser ready", 30_000) {
@@ -164,6 +217,7 @@ class RabWelcomeTest {
         node("page_menu").assertDoesNotExist()
         node("welcome_next").assertTextEquals("继续")
         shot("01-start")
+        reversePaletteTurn()
         sample("welcome_next", "02-palette", 512, interval = 16)
         node("welcome_title").assertTextEquals("选择主题色")
         node("welcome_next").assertTextEquals("继续")
