@@ -12,6 +12,11 @@ import dev.m0browser.browser.AppLinks
 import dev.m0browser.browser.AppTarget
 import dev.m0browser.browser.NavigationSecurityPolicy
 import dev.m0browser.browser.ProfileController
+import dev.m0browser.browser.RabPasswordVault
+import dev.m0browser.browser.RabPasswordOffer
+import dev.m0browser.browser.RabCredential
+import dev.m0browser.browser.RabCredentialSummary
+import dev.m0browser.browser.webOrigin
 import dev.m0browser.browser.reconcileAfterClearData
 import dev.m0browser.browser.core.BookmarkDto
 import dev.m0browser.browser.core.BridgeException
@@ -44,6 +49,9 @@ class DownloadOffer(val binding: ViewBindingDto, val request: DownloadRequest) {
 }
 
 data class ReadingEntry(val url: String, val title: String, val added: Long)
+
+data class RabVaultUi(val entries: List<RabCredentialSummary> = emptyList(), val unlocked: Boolean = false,
+    val busy: Boolean = false, val secret: RabCredential? = null, val offer: RabPasswordOffer? = null, val error: String? = null)
 
 enum class BrowserPanel { Page, Start, Library, Downloads, Identity, Scanner, Palette, Welcome, Passwords, Extensions }
 
@@ -111,25 +119,174 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     internal fun requestFormSave(tab: TabInfoDto): Boolean = uiState.value.activePage == tab &&
         host?.requestFormSave(tab.tabId, tab.navSeq) == true
     internal val extensions get() = host?.extensions
+    internal val userScripts get() = host?.userScripts
     internal fun refreshExtensions() { host?.refreshExtensions() }
+    private val vault = RabPasswordVault(app)
+    private val _vaultUi = MutableStateFlow(RabVaultUi())
+    val vaultUi: StateFlow<RabVaultUi> = _vaultUi
+    @Volatile private var vaultGeneration = 0L
+    private var vaultTimeout: Job? = null
+    internal val vaultEnabled get() = host?.vaultEnabled == true
+    internal val sensitivePasswords get() = uiState.value.panel == BrowserPanel.Passwords ||
+        vaultUi.value.offer != null || vaultUi.value.secret != null || vaultUi.value.busy
+
+    private fun passwordProtection() { appRef.pendingActivity?.refreshPasswordProtection() }
+
+    internal fun setVaultEnabled(enabled: Boolean) {
+        host?.setVaultEnabled(enabled)
+        if (!enabled) lockVault()
+    }
+
+    internal fun lockVault() {
+        vaultGeneration++
+        appRef.pendingActivity?.cancelPasswordAuthentication()
+        vaultTimeout?.cancel()
+        vault.lock()
+        _vaultUi.value = RabVaultUi()
+        passwordProtection()
+    }
+
+    internal fun pausePasswords(authenticating: Boolean) {
+        if (authenticating) {
+            vault.lock()
+            _vaultUi.value = _vaultUi.value.copy(entries = emptyList(), unlocked = false, secret = null)
+        } else lockVault()
+    }
+
+    internal fun dismissPasswordOffer() {
+        if (vaultUi.value.busy) { lockVault(); return }
+        _vaultUi.value = _vaultUi.value.copy(offer = null)
+        passwordProtection()
+    }
+
+    internal fun capturePassword() {
+        dismissPanel()
+        if (host?.capturePassword() != true) _uiState.value = uiState.value.copy(statusMessage = "请在普通 HTTPS 网页输入账号密码后重试")
+    }
+
+    private fun <T> withVault(work: () -> T, deliver: (T) -> Unit) {
+        if (vaultUi.value.busy || uiState.value.selectedTab?.mode != 0u || !vaultEnabled) return
+        val generation = ++vaultGeneration
+        _vaultUi.value = _vaultUi.value.copy(busy = true, error = null, secret = null)
+        passwordProtection()
+        fun fail() {
+            vault.lock()
+            _vaultUi.value = _vaultUi.value.copy(busy = false, unlocked = false, entries = emptyList(), secret = null,
+                error = if (!vault.hasSecureLock) "请先设置系统锁屏密码，再使用本机密码库。" else "无法解锁或保存密码库。请重新验证。若设备密钥失效或数据损坏，原文件会保留。")
+            passwordProtection()
+        }
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { vault.prepareUnlock() } }
+            catch (_: Exception) { if (generation == vaultGeneration) fail(); return@launch }
+            if (generation != vaultGeneration) return@launch
+            val activity = appRef.pendingActivity
+            if (activity == null) { fail(); return@launch }
+            activity.authenticatePasswords { accepted ->
+                if (generation != vaultGeneration) return@authenticatePasswords
+                if (!accepted) {
+                    _vaultUi.value = _vaultUi.value.copy(busy = false)
+                    passwordProtection()
+                    return@authenticatePasswords
+                }
+                viewModelScope.launch operation@{
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            check(generation == vaultGeneration)
+                            vault.unlock()
+                            work()
+                        }
+                        if (generation != vaultGeneration) { vault.lock(); return@operation }
+                        _vaultUi.value = _vaultUi.value.copy(busy = false, unlocked = true, error = null)
+                        deliver(result)
+                        if (generation == vaultGeneration) {
+                            vaultTimeout?.cancel()
+                            vaultTimeout = viewModelScope.launch { kotlinx.coroutines.delay(30_000); lockVault() }
+                        }
+                    } catch (_: Exception) { if (generation == vaultGeneration) fail() }
+                    passwordProtection()
+                }
+            }
+        }
+    }
+
+    internal fun unlockPasswords() = withVault(vault::summaries) { rows -> _vaultUi.value = _vaultUi.value.copy(entries = rows) }
+
+    internal fun savePassword(offer: RabPasswordOffer) {
+        if (vaultUi.value.offer !== offer || !passwordOfferCurrent(offer)) { dismissPasswordOffer(); return }
+        withVault({
+            check(!offer.expired)
+            vault.save(offer.origin, offer.username, offer.password)
+        }) {
+            dismissPasswordOffer()
+            lockVault()
+            _uiState.value = uiState.value.copy(statusMessage = "账号密码已保存到 Rab 本机密码库")
+        }
+    }
+
+    internal fun revealPassword(row: RabCredentialSummary) = withVault({ vault.credential(row.id, row.origin) }) { credential ->
+        if (uiState.value.panel == BrowserPanel.Passwords) _vaultUi.value = _vaultUi.value.copy(secret = credential)
+    }
+
+    internal fun hidePassword() { _vaultUi.value = _vaultUi.value.copy(secret = null) }
+
+    internal fun deletePassword(row: RabCredentialSummary) = withVault({ vault.delete(row.id); vault.summaries() }) { rows ->
+        _vaultUi.value = _vaultUi.value.copy(entries = rows, secret = null)
+    }
+
+    internal fun fillPassword(row: RabCredentialSummary) {
+        val tab = uiState.value.activePage ?: return
+        if (tab.mode != 0u || webOrigin(tab.confirmedUrl) != row.origin) return
+        val binding = selectedView()?.binding ?: return
+        withVault({ vault.credential(row.id, row.origin) }) { credential ->
+            if (credential != null && selectedView()?.binding == binding && uiState.value.activePage == tab) {
+                previews.discard(tab.tabId)
+                dismissPanel()
+                if (host?.fillPassword(credential) != true) _uiState.value = uiState.value.copy(statusMessage = "网页已切换，未填入账号密码")
+            }
+            lockVault()
+        }
+    }
+
+    private fun passwordOfferCurrent(offer: RabPasswordOffer): Boolean {
+        val page = selectedView() ?: return false
+        return !offer.expired && vaultEnabled && page.mode == 0 && page.tabId == offer.binding.tabId &&
+            page.viewId == offer.binding.viewId && page.lastManualError == null && !page.sslErrorPending &&
+            webOrigin(page.lastTopUrl) == offer.origin && webOrigin(page.webView.url) == offer.origin
+    }
 
     private fun capturePreview() {
         val tab = uiState.value.selectedTab ?: return
-        val view = host?.getViewInstance(tab.tabId)?.webView ?: return
-        previews.capture(tab, view)
+        val instance = host?.getViewInstance(tab.tabId) ?: return
+        if (instance.sensitiveForm) { previews.discard(tab.tabId); return }
+        previews.capture(tab, instance.webView)
     }
 
     private val hostListener = object : BrowserHost.Listener {
+        override fun onPasswordOffered(offer: RabPasswordOffer) {
+            val state = uiState.value
+            if (state.panel != null || state.showTabsPanel || state.appLink != null || state.downloadOffer != null ||
+                vaultUi.value.offer != null || appRef.pendingActivity?.lifecycle?.currentState != Lifecycle.State.RESUMED ||
+                !passwordOfferCurrent(offer)) return
+            _vaultUi.value = _vaultUi.value.copy(offer = offer, error = null)
+            previews.discard(offer.binding.tabId)
+            passwordProtection()
+            viewModelScope.launch {
+                kotlinx.coroutines.delay(60_000)
+                if (vaultUi.value.offer === offer) dismissPasswordOffer()
+            }
+        }
         override fun onVisitRecorded() = refreshLibrary()
 
         override fun canFollowWindowLink(binding: ViewBindingDto): Boolean {
             val state = uiState.value
             return state.selectedTab?.tabId == binding.tabId && selectedView()?.binding == binding &&
                 state.panel == null && !state.showTabsPanel && state.downloadOffer == null && state.appLink == null &&
+                vaultUi.value.offer == null &&
                 appRef.pendingActivity?.lifecycle?.currentState == Lifecycle.State.RESUMED
         }
 
         override fun onDownloadRequested(binding: ViewBindingDto, request: DownloadRequest) {
+            if (vaultUi.value.offer != null) return
             val state = uiState.value
             if (state.showTabsPanel || state.panel != null || state.downloadOffer != null || state.appLink != null) return
             if (selectedView()?.binding != binding) return
@@ -137,6 +294,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onAppLinkRequested(offer: AppLinkOffer): Boolean {
+            if (vaultUi.value.offer != null) return false
             val state = uiState.value
             if (state.showTabsPanel || state.panel != null || state.downloadOffer != null ||
                 state.appLink != null || state.activePage?.confirmedUrl != offer.source ||
@@ -151,6 +309,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onStateChanged(snapshot: BrowserSnapshotDto, statusMessage: String?) {
+            vaultUi.value.offer?.let { if (!passwordOfferCurrent(it)) lockVault() }
+            if (snapshot.selectedTabId != uiState.value.snapshot?.selectedTabId) lockVault()
             val page = snapshot.selectedTabId?.let { host?.getViewInstance(it) }
             previews.retain(snapshot.tabs)
             _uiState.value = _uiState.value.copy(
@@ -257,6 +417,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openExternalUrl(url: String) {
+        lockVault()
         val h = checkNotNull(host)
         capturePreview()
         _uiState.value = uiState.value.copy(panel = null, showTabsPanel = false, downloadOffer = null, appLink = null)
@@ -268,10 +429,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun showPanel(panel: BrowserPanel, section: String = uiState.value.libraryTab) {
+        if (panel != BrowserPanel.Passwords) lockVault() else dismissPasswordOffer()
         host?.cancelWindowLink()
         _uiState.value = uiState.value.copy(panel = panel, libraryTab = section, showTabsPanel = false,
             downloadOffer = null, appLink = null)
         if (panel == BrowserPanel.Library) refreshLibrary()
+        passwordProtection()
     }
 
     fun openDownloads() = showPanel(BrowserPanel.Downloads)
@@ -279,6 +442,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissPanel() {
         _uiState.value = uiState.value.copy(panel = null)
+        lockVault()
     }
 
     fun setBrowserIdentity(identity: BrowserIdentity) {
@@ -476,6 +640,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleTabsPanel(show: Boolean) {
+        if (show) lockVault()
         if (show) host?.cancelWindowLink()
         if (show) dismissAppLink()
         if (show) capturePreview()
@@ -516,6 +681,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 if (result.siteDataCleared || scope == 2 || scope == 0) {
                     linkSettings.edit().clear().apply()
                     extensions?.clearSites()
+                    userScripts?.clearSites()
                     refreshExtensions()
                 }
                 host?.reconcileAfterClearData(result.savedTabsCleared, scope == 2, result.siteDataCleared)
@@ -541,6 +707,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        lockVault()
         previews.clear()
         removeProfileListener()
         host?.removeListener(hostListener)

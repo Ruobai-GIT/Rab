@@ -52,4 +52,9 @@ internal class TabPreviews {
         images.evictAll()
         revision.intValue++
     }
+
+    fun discard(tabId: String) {
+        images.remove(tabId)
+        revision.intValue++
+    }
 }

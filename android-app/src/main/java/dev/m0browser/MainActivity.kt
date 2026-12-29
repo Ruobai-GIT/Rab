@@ -36,6 +36,31 @@ class MainActivity : ComponentActivity() {
     private var privatePreviewVisible = false
     private var externalLaunch by mutableStateOf(false)
     private val pendingViewUrls = ArrayDeque<String>()
+    private var passwordAuthentication: ((Boolean) -> Unit)? = null
+    private var passwordAuthenticationResult: Boolean? = null
+    private val passwordLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        passwordAuthenticationResult = result.resultCode == Activity.RESULT_OK
+    }
+
+    internal fun authenticatePasswords(callback: (Boolean) -> Unit) {
+        if (passwordAuthentication != null || lifecycle.currentState != Lifecycle.State.RESUMED) { callback(false); return }
+        val manager = getSystemService(android.app.KeyguardManager::class.java)
+        @Suppress("DEPRECATION")
+        val intent = manager?.createConfirmDeviceCredentialIntent("解锁 Rab 密码库", "使用系统锁屏密码验证身份")
+        if (intent == null) { callback(false); return }
+        passwordAuthentication = callback
+        try { passwordLauncher.launch(intent) }
+        catch (_: RuntimeException) { passwordAuthentication = null; callback(false) }
+    }
+
+    internal fun refreshPasswordProtection() {
+        if (::host.isInitialized) updateSecureWindowFlag(host.currentSnapshot())
+    }
+
+    internal fun cancelPasswordAuthentication() {
+        passwordAuthentication = null
+        passwordAuthenticationResult = null
+    }
 
     private val filePickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -236,7 +261,8 @@ class MainActivity : ComponentActivity() {
         val hasVisiblePrivateView = host.instancesSnapshot().values.any { inst ->
             !inst.destroyed && inst.mode == 1 && inst.webView.visibility == android.view.View.VISIBLE
         }
-        if (selectedPrivate || hasVisiblePrivateView || privatePreviewVisible) {
+        if (selectedPrivate || hasVisiblePrivateView || privatePreviewVisible ||
+            (::viewModel.isInitialized && viewModel.sensitivePasswords)) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE,
@@ -260,13 +286,26 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        if (::viewModel.isInitialized) viewModel.pausePasswords(passwordAuthentication != null)
         viewModel.dismissAppLink()
         if (::host.isInitialized) host.cancelWindowLink()
         if (::host.isInitialized) host.saveNormalTabsNow()
         super.onPause()
     }
 
+    override fun onPostResume() {
+        super.onPostResume()
+        val result = passwordAuthenticationResult ?: return
+        passwordAuthenticationResult = null
+        val callback = passwordAuthentication
+        passwordAuthentication = null
+        callback?.invoke(result)
+    }
+
     override fun onDestroy() {
+        passwordAuthentication = null
+        passwordAuthenticationResult = null
+        if (::viewModel.isInitialized) viewModel.lockVault()
         destroyedForHost = true
         if (::host.isInitialized) {
             val app = application as M0Application

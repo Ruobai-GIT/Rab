@@ -74,11 +74,11 @@ internal fun Modifier.rabGlass(shape: Shape, elevation: Dp = 0.dp, blurred: Bool
     }
     // Keep the glass lightness near the palette's contrast reference on a black or white page.
     val opacity = if (!blurred) .955f else if (dark) .815f else .865f
-    val highlight = if (dark) .095f else .44f
+    val highlight = if (dark) .045f else .18f
     val sheen = Brush.linearGradient(0f to Color.White.copy(highlight), .32f to Color.Transparent,
-        .78f to colors.primary.copy(if (dark) .044f else .028f), 1f to Color.White.copy(highlight * .38f))
-    val rim = Brush.verticalGradient(listOf(Color.White.copy(if (dark) .34f else .98f),
-        Color.White.copy(.10f), if (dark) Color.White.copy(.16f) else colors.onSurface.copy(.11f)))
+        .78f to Color.Transparent, 1f to Color.White.copy(highlight * .25f))
+    val rim = Brush.verticalGradient(listOf(Color.White.copy(if (dark) .20f else .50f),
+        Color.White.copy(.05f), if (dark) Color.White.copy(.10f) else colors.onSurface.copy(.08f)))
     return shadow(elevation, shape, clip = false).clip(shape).background(tint.copy(opacity))
         .background(sheen).border(.8.dp, rim, shape)
 }
@@ -89,7 +89,7 @@ internal fun Modifier.rabGlassInset(shape: Shape): Modifier {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .4f
     val fill = if (dark) Color.White.copy(.052f) else Color.White.copy(.60f)
-    val edge = if (dark) Color.White.copy(.12f) else colors.onSurface.copy(.09f)
+    val edge = if (dark) Color.White.copy(.06f) else colors.onSurface.copy(.045f)
     return clip(shape).background(fill).border(.65.dp, edge, shape)
 }
 
@@ -130,9 +130,11 @@ internal fun RabGlassSheet(
 internal fun RabGlassDialog(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    secure: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismissRequest) {
+    Dialog(onDismissRequest = onDismissRequest, properties = androidx.compose.ui.window.DialogProperties(
+        securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit)) {
         Column(modifier.widthIn(max = 380.dp).fillMaxWidth()
             .rabGlass(RoundedCornerShape(28.dp), blurred = windowBlur()), content = content)
     }
@@ -148,9 +150,10 @@ internal fun RabGlassAlertDialog(
     icon: (@Composable () -> Unit)? = null,
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
+    secure: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    RabGlassDialog(onDismissRequest, modifier) {
+    RabGlassDialog(onDismissRequest, modifier, secure = secure) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
             .padding(horizontal = 22.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (icon != null) Box(Modifier.align(Alignment.CenterHorizontally).size(44.dp)

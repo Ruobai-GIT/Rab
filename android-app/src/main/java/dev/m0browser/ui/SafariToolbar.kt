@@ -278,7 +278,7 @@ internal fun MoreMenu(state: BrowserUiState, model: BrowserViewModel, role: RabB
     }
     val normal = state.selectedTab?.mode == 0u
     SheetAction("账号与密码", SafariIcons.Key, Modifier.testTag("more_passwords"), enabled = normal,
-        detail = if (!normal) "无痕停用" else if (model.autofillEnabled) "系统自动填充" else "已关闭") {
+        detail = if (!normal) "无痕停用" else if (model.vaultEnabled) "本机密码库" else "已关闭") {
         afterDismiss { model.showPanel(BrowserPanel.Passwords) }
     }
     SheetAction("浏览器插件", SafariIcons.Puzzle, Modifier.testTag("more_extensions"), enabled = normal,

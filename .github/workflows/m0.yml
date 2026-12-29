@@ -125,6 +125,34 @@ jobs:
           grep -F "package: name='dev.m0browser' versionCode='$((20000 + GITHUB_RUN_NUMBER))' versionName='0.2.$GITHUB_RUN_NUMBER'" artifacts/aapt-badging.txt
           grep -Fx "application-label:'Rab'" artifacts/aapt-badging.txt
 
+      - name: Produce signed arm64 APK and verify identical code and resources
+        run: |
+          python3 scripts/make_abi_apk.py \
+            android-app/build/outputs/apk/release/android-app-release.apk \
+            "$RUNNER_TEMP/rab-arm64-unsigned.apk" --abi arm64-v8a
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -P 16 4 \
+            "$RUNNER_TEMP/rab-arm64-unsigned.apk" artifacts/android-app-arm64-release.apk
+          export RAB_APK_KS="${M0_KEYSTORE_FILE:-$HOME/.android/debug.keystore}"
+          export RAB_APK_STORE_PASS="${M0_KEYSTORE_PASSWORD:-android}"
+          export RAB_APK_KEY_PASS="${M0_KEY_PASSWORD:-android}"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RAB_APK_KS" \
+            --ks-key-alias "${M0_KEY_ALIAS:-androiddebugkey}" \
+            --ks-pass env:RAB_APK_STORE_PASS --key-pass env:RAB_APK_KEY_PASS \
+            artifacts/android-app-arm64-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs \
+            artifacts/android-app-arm64-release.apk > artifacts/arm64-certs.txt
+          diff <(grep 'certificate SHA-256 digest:' artifacts/release-certs.txt) \
+            <(grep 'certificate SHA-256 digest:' artifacts/arm64-certs.txt)
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 artifacts/android-app-arm64-release.apk
+          python3 scripts/check_alignment.py --apk artifacts/android-app-arm64-release.apk \
+            --required-abi arm64-v8a --report artifacts/alignment-arm64.json
+          python3 scripts/make_abi_apk.py \
+            android-app/build/outputs/apk/release/android-app-release.apk \
+            artifacts/android-app-arm64-release.apk --abi arm64-v8a --verify-only > artifacts/size-arm64.json
+          python3 scripts/report_apk_size.py android-app/build/outputs/apk/release/android-app-release.apk \
+            artifacts/android-app-arm64-release.apk > artifacts/apk-size.json
+          cat artifacts/apk-size.json
+
       - name: Collect APKs into flat artifacts directory
         run: |
           mkdir -p artifacts
@@ -136,10 +164,15 @@ jobs:
           name: m0-apks
           path: |
             artifacts/android-app-release.apk
+            artifacts/android-app-arm64-release.apk
             artifacts/android-app-release-androidTest.apk
             artifacts/alignment-release.json
             artifacts/alignment-debug.json
             artifacts/alignment-test.json
+            artifacts/alignment-arm64.json
+            artifacts/arm64-certs.txt
+            artifacts/size-arm64.json
+            artifacts/apk-size.json
             artifacts/aapt-badging.txt
             artifacts/release-certs.txt
           retention-days: 14

@@ -29,7 +29,7 @@ import dev.m0browser.BrowserViewModel
 @Composable
 internal fun RabSettingsDialog(title: String, tag: String, dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    RabGlassDialog(dismiss, Modifier.testTag(tag).semantics { paneTitle = title }) {
+    RabGlassDialog(dismiss, Modifier.testTag(tag).semantics { paneTitle = title }, secure = tag == "passwords") {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, color = colors.onSurface,
                 fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
@@ -59,13 +59,50 @@ internal fun RabPasswords(state: BrowserUiState, model: BrowserViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ready = canAutofill(context) }
     val normal = state.selectedTab?.mode == 0u
     val tab = state.activePage?.takeIf { normal && state.showSecureConnection }
+    val vault by model.vaultUi.collectAsState()
+    var vaultEnabled by remember { mutableStateOf(model.vaultEnabled) }
+    var removal by remember { mutableStateOf<dev.m0browser.browser.RabCredentialSummary?>(null) }
+    LaunchedEffect(vault.unlocked) { if (!vault.unlocked) removal = null }
     RabSettingsDialog("账号与密码", "passwords", model::dismissPanel) {
+        Text("本机密码库", Modifier.padding(11.dp), fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().testTag("vault_switch").toggleable(vaultEnabled, enabled = normal, role = Role.Switch) {
+            model.setVaultEnabled(it); vaultEnabled = model.vaultEnabled
+        }.heightIn(min = 54.dp).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("保存到 Rab", Modifier.weight(1f), fontSize = 16.sp)
+            Switch(vaultEnabled, null, enabled = normal)
+        }
+        SettingsNote("账号和密码加密保存在此设备。查看、管理或填充前需验证锁屏密码，退到后台或 30 秒后锁定。没有云同步，卸载应用会丢失密码库。")
+        vault.error?.let { SettingsNote(it, Modifier.testTag("vault_error")) }
+        if (vaultEnabled && normal) {
+            SheetAction(if (vault.busy) "正在验证…" else if (vault.unlocked) "重新验证并刷新账号" else "解锁密码库",
+                SafariIcons.Key, Modifier.testTag("vault_unlock"), enabled = !vault.busy, onClick = model::unlockPasswords)
+            if (tab != null) SheetAction("保存本页账号密码", SafariIcons.Plus, Modifier.testTag("vault_capture"),
+                enabled = !vault.busy, onClick = model::capturePassword)
+            if (vault.unlocked) {
+                if (vault.entries.isEmpty()) SettingsNote("还没有保存的账号。登录时可选择保存，也可以手动保存本页表单。")
+                for (row in vault.entries) key(row.id) {
+                    Column(Modifier.fillMaxWidth().padding(5.dp).rabGlassInset(RoundedCornerShape(16.dp)).padding(8.dp)) {
+                        Text(row.origin, Modifier.padding(5.dp), fontWeight = FontWeight.Medium)
+                        Text(row.username, Modifier.padding(5.dp), maxLines = 2)
+                        Row {
+                            if (tab != null && dev.m0browser.browser.webOrigin(tab.confirmedUrl) == row.origin) {
+                                TextButton(onClick = { model.fillPassword(row) }, enabled = !vault.busy) { Text("填入本页") }
+                            }
+                            TextButton(onClick = { model.revealPassword(row) }, enabled = !vault.busy) { Text("查看") }
+                            TextButton(onClick = { removal = row }, enabled = !vault.busy) { Text("删除") }
+                        }
+                    }
+                }
+                SheetAction("锁定密码库", SafariIcons.Key, onClick = { model.lockVault() })
+            }
+        }
+        HorizontalDivider(Modifier.padding(10.dp))
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).testTag("passwords_switch")
             .toggleable(enabled, enabled = normal, role = Role.Switch) { next ->
                 model.setAutofill(next)
                 enabled = model.autofillEnabled
             }.heightIn(min = 54.dp).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("询问保存与自动填充", Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 16.sp)
+            Text("系统自动填充", Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 16.sp)
             Switch(enabled, onCheckedChange = null, enabled = normal)
         }
         SettingsNote(when {
@@ -92,6 +129,30 @@ internal fun RabPasswords(state: BrowserUiState, model: BrowserViewModel) {
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
         }
-        SettingsNote("仅用于普通标签页的 HTTPS 网页。是否提示取决于网站表单、系统 WebView 和密码管理器。Rab 不另存密码。")
+        SettingsNote("系统自动填充独立于 Rab 本机密码库。两者均限普通 HTTPS 网页，无痕停用。旧版 WebView 不支持自动保存识别时，可手动保存表单。填入后由你自行确认登录。")
     }
+    vault.secret?.let { secret -> RabGlassAlertDialog(onDismissRequest = model::hidePassword, secure = true,
+        title = { Text("已保存的密码") }, text = { Column { Text(secret.origin); Text(secret.username); Text(secret.password) } },
+        confirmButton = { TextButton(onClick = model::hidePassword) { Text("完成") } }) }
+    removal?.let { row -> RabGlassAlertDialog(onDismissRequest = { removal = null }, secure = true,
+        title = { Text("删除此账号？") }, text = { Text(row.origin + "\n" + row.username) },
+        dismissButton = { TextButton(onClick = { removal = null }) { Text("取消") } },
+        confirmButton = { TextButton(onClick = { removal = null; model.deletePassword(row) }) { Text("删除") } }) }
+}
+
+@Composable
+internal fun RabPasswordSavePrompt(model: BrowserViewModel) {
+    val vault by model.vaultUi.collectAsState()
+    val offer = vault.offer ?: return
+    RabGlassAlertDialog(onDismissRequest = model::dismissPasswordOffer, secure = true,
+        modifier = Modifier.testTag("vault_save_prompt"), title = { Text("保存账号密码？") },
+        text = { Column {
+            Text(offer.origin, fontWeight = FontWeight.Medium)
+            Text(offer.username, maxLines = 3)
+            Text("保存到 Rab 本机密码库。同网站同账号将更新密码。")
+            vault.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        } },
+        dismissButton = { TextButton(onClick = model::dismissPasswordOffer, enabled = !vault.busy) { Text("暂不保存") } },
+        confirmButton = { TextButton(onClick = { model.savePassword(offer) }, enabled = !vault.busy,
+            modifier = Modifier.testTag("vault_save_confirm")) { Text(if (vault.busy) "正在验证…" else "保存") } })
 }

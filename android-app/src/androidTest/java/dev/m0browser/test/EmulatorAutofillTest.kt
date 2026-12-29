@@ -37,6 +37,8 @@ class EmulatorAutofillTest {
                 rule.activity.getSystemService(AutofillManager::class.java)?.isEnabled == true }
         }
         val tab = main { host.openTab(0) }
+        val initialVault = main { host.vaultEnabled }
+        main { host.setVaultEnabled(false) }
         try {
             ui.serviceInfo = requireNotNull(ui.serviceInfo).apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -114,6 +116,7 @@ class EmulatorAutofillTest {
                 putString("rabAutofill", "suggestion=true savePrompt=true declined=true")
             })
         } finally {
+            main { host.setVaultEnabled(initialVault) }
             ui.serviceInfo = previous
             TestPages.setTestResponseOverrideForInstrumentation(null)
             main { host.closeTab(tab) }

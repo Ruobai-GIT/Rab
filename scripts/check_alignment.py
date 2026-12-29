@@ -169,7 +169,7 @@ def parse_dt_needed(data: bytes):
     return needed_tags
 
 
-def check_apk(apk_path: str, allow_no_native: bool = False):
+def check_apk(apk_path: str, allow_no_native: bool = False, required_abis=None):
     results = []
     zip_results = []
     with zipfile.ZipFile(apk_path, "r") as z:
@@ -194,7 +194,7 @@ def check_apk(apk_path: str, allow_no_native: bool = False):
             results.append(r)
             zip_results.append(zip_ok)
     abis_present = sorted({n.split("/")[1] for n in so_names})
-    required_present = {"arm64-v8a", "x86_64"}.issubset(set(abis_present))
+    required_present = (set(abis_present) == set(required_abis)) if required_abis else {"arm64-v8a", "x86_64"}.issubset(set(abis_present))
     if not so_names and allow_no_native:
         all_ok = True
     else:
@@ -221,11 +221,12 @@ def main():
     parser.add_argument("--so-dir")
     parser.add_argument("--report")
     parser.add_argument("--allow-no-native", action="store_true")
+    parser.add_argument("--required-abi", action="append", choices=["arm64-v8a", "x86_64"])
     args = parser.parse_args()
 
     report = {"ok": True}
     if args.apk:
-        report = check_apk(args.apk, allow_no_native=args.allow_no_native)
+        report = check_apk(args.apk, allow_no_native=args.allow_no_native, required_abis=args.required_abi)
     elif args.so_dir:
         items = []
         for so in sorted(pathlib.Path(args.so_dir).rglob("*.so")):

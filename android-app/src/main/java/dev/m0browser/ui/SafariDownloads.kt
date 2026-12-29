@@ -294,11 +294,11 @@ internal fun DownloadPanel(state: BrowserUiState, model: BrowserViewModel, onDis
             if (rows.isEmpty()) item(key = "empty") {
                 Column(Modifier.animateItem().fillParentMaxWidth().fillParentMaxHeight(.60f),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Box(Modifier.size(70.dp).rabGlassInset(CircleShape).background(colors.primary.copy(.09f)), contentAlignment = Alignment.Center) {
-                        Icon(SafariIcons.Download, null, Modifier.size(32.dp), colors.primary)
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Icon(SafariIcons.Download, null, Modifier.size(28.dp), colors.onSurfaceVariant)
                     }
-                    Text("还没有下载项目", Modifier.padding(top = 15.dp), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                    Text("在网页中点按下载链接，确认后即可在这里查看进度。", Modifier.padding(horizontal = 36.dp, vertical = 8.dp),
+                    Text("还没有下载项目", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Medium, fontSize = 17.sp)
+                    Text("下载的文件会显示在这里", Modifier.padding(horizontal = 36.dp, vertical = 8.dp),
                         fontSize = 15.sp, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
                 }
             }

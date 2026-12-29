@@ -1,0 +1,136 @@
+package dev.m0browser.test
+
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.webkit.WebResourceResponse
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.m0browser.MainActivity
+import dev.m0browser.browser.*
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.security.KeyStore
+import java.util.concurrent.atomic.AtomicReference
+
+/** Invoked only with an explicit fixture argument on the disposable API 35 CI emulator. */
+@RunWith(AndroidJUnit4::class)
+class EmulatorPasswordVaultTest {
+    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
+    private fun <T> main(body: () -> T) = M0TestSupport.runOnMainSyncReturn(body)
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
+        instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
+
+    private fun enterFixturePin() {
+        M0TestSupport.waitUntil("system credential entry", 15_000) {
+            val root = instrumentation.uiAutomation.rootInActiveWindow
+            root != null && root.packageName?.toString() in setOf("com.android.settings", "com.android.systemui") &&
+                (root.findAccessibilityNodeInfosByViewId("com.android.settings:id/password_entry").any { it.isVisibleToUser } ||
+                    root.findAccessibilityNodeInfosByViewId("com.android.systemui:id/pinEntry").any { it.isVisibleToUser })
+        }
+        shell("input text 624891")
+        shell("input keyevent 66")
+    }
+
+    private fun authenticate() {
+        val result = AtomicReference<Boolean?>(null)
+        main { rule.activity.authenticatePasswords { result.set(it) } }
+        enterFixturePin()
+        M0TestSupport.waitUntil("credential verification returned", 20_000) { result.get() != null }
+        assertEquals(true, result.get())
+    }
+
+    @Test fun localVaultAuthenticatesEncryptsFillsAndPreservesDamagedData() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("vaultFixture") == "true")
+        check(android.os.Build.VERSION.SDK_INT == 35 && android.os.Build.HARDWARE.contains("ranchu"))
+        val context = M0TestSupport.context()
+        val file = File(context.noBackupFilesDir, "rab-passwords-v1.bin")
+        val alias = "rab.passwords.aes.v1"
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        check(!file.exists() && !keys.containsAlias(alias)) { "Fixture requires an empty disposable vault" }
+        val vault = RabPasswordVault(context)
+        val previousUi = requireNotNull(instrumentation.uiAutomation.serviceInfo)
+        instrumentation.uiAutomation.serviceInfo = requireNotNull(instrumentation.uiAutomation.serviceInfo).apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        }
+        M0TestSupport.waitUntil("real browser resumed", 30_000) {
+            main { rule.activity.isRealBridgeReadyForTest() && rule.activity.hasWindowFocus() }
+        }
+        val host = main { rule.activity.hostForTest() }
+        val beforeVault = main { host.vaultEnabled }
+        val beforeForms = main { host.autofillEnabled }
+        val tab = main { host.openTab(0) }
+        val page = TestPages.BASE + "rab-vault.html"
+        try {
+            main { host.setVaultEnabled(true); host.setAutofillEnabled(false) }
+            TestPages.setTestResponseOverrideForInstrumentation { path ->
+                if (path.trimStart('/') == "rab-vault.html") WebResourceResponse("text/html", "UTF-8", """
+                    <!doctype html><meta name='viewport' content='width=device-width'>
+                    <form method='post' action='p9869.html'>
+                    <input id='user' name='username' autocomplete='username' value='rab-fixture-account'>
+                    <input id='pass' name='password' autocomplete='current-password' type='password' value='rab-fixture-secret'>
+                    <button>Sign in</button></form>
+                """.trimIndent().byteInputStream()) else null
+            }
+            M0TestSupport.loadUrlBlocking(host, tab, page)
+            M0TestSupport.waitForJsTrue(host, tab, "!!window.__rabCredentialDocument", "password hook installed")
+            assertTrue(main { host.capturePassword() })
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(main { rule.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 })
+            rule.onNodeWithTag("vault_save_confirm").performClick()
+            enterFixturePin()
+            rule.waitUntil(20_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isEmpty() }
+            assertTrue(file.isFile)
+            val encoded = file.readBytes().toString(Charsets.ISO_8859_1)
+            assertFalse(encoded.contains("rab-fixture-secret"))
+            assertFalse(encoded.contains("rab-fixture-account"))
+            assertFalse(encoded.contains(TestPages.ORIGIN))
+            vault.prepareUnlock(); authenticate(); vault.unlock()
+            val row = vault.summaries().single()
+            assertEquals("rab-fixture-account", row.username)
+            assertNull(vault.credential(row.id, "https://other.example.test"))
+            val credential = requireNotNull(vault.credential(row.id, TestPages.ORIGIN))
+            main { host.getViewInstance(tab)!!.webView.evaluateJavascript("document.getElementById('user').value='';document.getElementById('pass').value='';", null) }
+            assertTrue(main { host.fillPassword(credential) })
+            M0TestSupport.waitForJsTrue(host, tab,
+                "document.getElementById('user').value==='rab-fixture-account'&&document.getElementById('pass').value==='rab-fixture-secret'", "explicit fill")
+            assertEquals(page, main { host.getViewInstance(tab)?.webView?.url })
+            assertFalse(main { host.fillPassword(RabCredential("other", "https://other.example.test", "user", "secret")) })
+            vault.save(TestPages.ORIGIN, row.username, "updated-fixture-secret")
+            assertEquals(1, vault.summaries().size)
+            assertEquals("updated-fixture-secret", vault.credential(row.id, TestPages.ORIGIN)?.password)
+            vault.lock()
+            assertTrue(runCatching { vault.summaries() }.isFailure)
+            authenticate(); vault.unlock()
+            val original = file.readBytes()
+            val damaged = original.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
+            file.writeBytes(damaged)
+            assertTrue(runCatching { RabPasswordVault(context).unlock() }.isFailure)
+            assertArrayEquals(damaged, file.readBytes())
+            file.writeBytes(original)
+            vault.unlock(); vault.delete(row.id)
+            assertTrue(vault.summaries().isEmpty())
+            vault.save(TestPages.ORIGIN, row.username, "restored-fixture-secret")
+            val retained = file.readBytes()
+            keys.deleteEntry(alias)
+            assertTrue(runCatching { RabPasswordVault(context).prepareUnlock() }.isFailure)
+            assertArrayEquals(retained, file.readBytes())
+            instrumentation.sendStatus(0, Bundle().apply { putString("rabVault",
+                "auth=true encrypted=true metadataEncrypted=true fill=true originBound=true update=true locked=true tamperRetained=true missingKeyRetained=true") })
+        } finally {
+            vault.lock()
+            instrumentation.uiAutomation.serviceInfo = previousUi
+            TestPages.setTestResponseOverrideForInstrumentation(null)
+            // The precondition above ensures these are solely this fixture's files and key.
+            file.delete(); File(file.path + ".bak").delete(); File(file.path + ".new").delete()
+            if (keys.containsAlias(alias)) keys.deleteEntry(alias)
+            main { host.setVaultEnabled(beforeVault); host.setAutofillEnabled(beforeForms); host.closeTab(tab) }
+        }
+    }
+}

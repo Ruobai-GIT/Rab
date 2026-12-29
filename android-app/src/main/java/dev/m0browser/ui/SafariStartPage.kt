@@ -181,11 +181,11 @@ private fun HomeContent(
         }
         if (prefs.privacy) item(key = "privacy") {
             SectionTitle("隐私报告")
-            Row(Modifier.fillMaxWidth().rabGlass(RoundedCornerShape(20.dp))
+            Row(Modifier.fillMaxWidth().rabGlassInset(RoundedCornerShape(16.dp))
                 .padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 Icon(SafariIcons.Shield, null, Modifier.size(23.dp), colors.onSurface)
-                Text("网页无法直接读取本机文件。HTTPS 页面会阻止加载不安全的 HTTP 内容。",
+                Text("已限制网页访问本机文件，并阻止 HTTPS 网页加载不安全内容。",
                     color = colors.onSurface, fontSize = 15.sp, lineHeight = 21.sp)
             }
         }
@@ -196,7 +196,7 @@ private fun HomeContent(
                     frequent.forEach { visit ->
                         val tab = state.tabs.firstOrNull { it.mode == 0u && it.confirmedUrl == visit.url }
                         val preview = tab?.let { model.previews.get(it) }
-                        Column(Modifier.weight(1f).rabGlass(RoundedCornerShape(16.dp))
+                        Column(Modifier.weight(1f).rabGlassInset(RoundedCornerShape(16.dp))
                             .safariTap { model.submitInput(visit.url) }) {
                             Box(Modifier.fillMaxWidth().height(86.dp).background(colors.surfaceVariant.copy(.65f)),
                                 contentAlignment = Alignment.Center) {
@@ -215,7 +215,7 @@ private fun HomeContent(
         if (prefs.recent && recent.isNotEmpty()) {
             item {
                 SectionTitle("最近访问")
-                Column(Modifier.fillMaxWidth().rabGlass(RoundedCornerShape(19.dp))) {
+                Column(Modifier.fillMaxWidth().rabGlassInset(RoundedCornerShape(16.dp))) {
                     recent.forEachIndexed { index, visit ->
                         if (index > 0) HorizontalDivider(Modifier.padding(start = 60.dp), thickness = .5.dp)
                         SiteRow(visit.title, visit.url, onOpen = { model.submitInput(visit.url) })
@@ -270,7 +270,7 @@ internal fun SiteIcon(url: String, size: Dp) {
         "github.com" -> Color(0xFF191A20)
         else -> Color.hsl((name.hashCode() and 0x7fffffff) % 360f, .56f, .38f)
     }
-    Box(Modifier.size(size).shadow(if (size > 40.dp) 5.dp else 0.dp, shape).background(tint, shape),
+    Box(Modifier.size(size).shadow(if (size > 40.dp) 1.dp else 0.dp, shape).background(tint, shape),
         contentAlignment = Alignment.Center) {
         when (name) {
             "apple.com", "icloud.com", "bing.com", "sina.com.cn" -> SuggestedIcon(name, side)

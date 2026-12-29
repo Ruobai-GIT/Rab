@@ -91,6 +91,7 @@ private fun BrowserContent(
     onPrivatePreview: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
+    val vault by model.vaultUi.collectAsState()
     val prefs = remember { StartPreferences(context) }
     val tab = state.selectedTab
     val privateMode = tab?.mode == 1u
@@ -148,7 +149,7 @@ private fun BrowserContent(
     val menuBounds = remember { mutableStateOf(Rect.Zero) }
     val pageMenuOpen = state.panel == BrowserPanel.Page
     val scannerOpen = state.panel == BrowserPanel.Scanner
-    val pageBlocked = covered || pageMenuOpen || scannerOpen || state.panel == BrowserPanel.Identity ||
+    val pageBlocked = covered || vault.offer != null || pageMenuOpen || scannerOpen || state.panel == BrowserPanel.Identity ||
         state.panel == BrowserPanel.Palette || state.panel == BrowserPanel.Passwords || state.panel == BrowserPanel.Extensions
     val menuFocus = remember { FocusRequester() }
     var buttonFocused by remember { mutableStateOf(false) }
@@ -206,7 +207,7 @@ private fun BrowserContent(
     SafariTheme(privateMode) {
         val colors = MaterialTheme.colorScheme
         val canGesture = !covered && draft == null && !chrome.isRunning && !chrome.currentState &&
-            state.panel == null && state.appLink == null && state.downloadOffer == null
+            state.panel == null && state.appLink == null && state.downloadOffer == null && vault.offer == null
         Box(Modifier.fillMaxSize().background(colors.background)
             .liftToOverview(motion, addressTarget, canGesture && !state.showTabsPanel && (atRest || motion.dragging)) {
                 model.toggleTabsPanel(true)
@@ -351,7 +352,9 @@ private fun BrowserContent(
             val offer = state.downloadOffer
             val appLink = state.appLink
             if (covered) return@Box
-            if (appLink != null && !active) key(appLink) {
+            if (vault.offer != null && !active) {
+                RabPasswordSavePrompt(model)
+            } else if (appLink != null && !active) key(appLink) {
                 AppLinkPrompt(appLink, model)
             } else if (offer != null && !active) key(offer) {
                 DownloadPrompt(offer, model)

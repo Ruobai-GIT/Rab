@@ -153,6 +153,8 @@ android {
     }
 
     packaging {
+        // Compress DEX in the download. ART extracts it during installation on API 29+.
+        dex { useLegacyPackaging = true }
         jniLibs {
             useLegacyPackaging = false
         }

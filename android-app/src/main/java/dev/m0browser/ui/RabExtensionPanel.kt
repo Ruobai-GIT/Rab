@@ -108,7 +108,8 @@ internal fun RabExtensionPanel(state: BrowserUiState, model: BrowserViewModel) {
                 }
             }
         }
-        SettingsNote("仅支持 Rab 声明式规则。无法安装 Chrome 扩展或运行脚本。")
+        SettingsNote("以上为 Rab 声明式规则插件。用户脚本可在下方单独导入及授权。")
+        RabUserScriptSettings(state, model)
     }
     candidate?.let { plugin ->
         RabGlassAlertDialog(onDismissRequest = { candidate = null }, title = { Text("安装“" + plugin.name + "”？") },
@@ -131,7 +132,7 @@ internal fun RabExtensionPanel(state: BrowserUiState, model: BrowserViewModel) {
 @Composable
 private fun PluginHeading(title: String) {
     Text(title, Modifier.semantics { heading() }.padding(start = 11.dp, top = 14.dp, bottom = 4.dp),
-        fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+        fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -139,7 +140,7 @@ private fun ExtensionCard(entry: InstalledExtension, origin: String?, onRemove: 
     val colors = MaterialTheme.colorScheme
     val id = entry.plugin.id
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)
-        .background(colors.onSurface.copy(.055f), RoundedCornerShape(18.dp)).padding(6.dp)) {
+        .rabGlassInset(RoundedCornerShape(16.dp)).padding(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(entry.plugin.name, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
             GlyphButton(SafariIcons.Trash, "卸载" + entry.plugin.name, Modifier.testTag("uninstall_" + id),
@@ -152,7 +153,7 @@ private fun ExtensionCard(entry: InstalledExtension, origin: String?, onRemove: 
             else -> "已启用 · " + entry.scope
         }
         Text(status, Modifier.padding(horizontal = 11.dp, vertical = 4.dp).testTag("scope_" + id),
-            color = colors.primary, fontSize = 14.sp, lineHeight = 20.sp)
+            color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp)
         if (origin != null && origin != entry.scope) {
             OutlinedButton(onClick = { change(origin) }, Modifier.fillMaxWidth().testTag("site_" + id)) {
                 Text("仅在此网站启用\n" + origin, textAlign = androidx.compose.ui.text.style.TextAlign.Center)

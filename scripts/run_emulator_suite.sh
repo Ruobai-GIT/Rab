@@ -572,8 +572,11 @@ fi
 run_class "WindowLinkTest"
 run_class "PageEdgeTest" -e captureMotion true
 run_class "RabFeaturesTest" -e captureMotion true
+run_class "RabUserScriptsTest"
+run_class "RabPasswordVaultTest"
 if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
   source "$ROOT_DIR/scripts/run_autofill_fixture.sh"
+  source "$ROOT_DIR/scripts/run_vault_fixture.sh"
 fi
 if [ "$SUITE" = "full" ]; then
   run_class "BrowserIdentityTest" -e captureMotion true

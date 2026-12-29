@@ -75,6 +75,11 @@ class BrowserHost(
         // Keep high-frequency visual progress out of browser snapshots and security decisions.
         private val progress = MutableStateFlow(0)
         var committedSeq: ULong? = null
+        internal var passwordToken = java.util.UUID.randomUUID().toString()
+        internal var userScriptSeq: ULong? = null
+        var sensitiveForm: Boolean = false
+            private set
+        internal fun markSensitiveForm() { sensitiveForm = true }
         @Volatile internal var httpErrors = MainFrameHttpErrors()
             private set
         var binding: ViewBindingDto = binding
@@ -82,6 +87,8 @@ class BrowserHost(
                 if (field.navSeq != value.navSeq) {
                     progress.value = 0
                     committedSeq = null
+                    passwordToken = java.util.UUID.randomUUID().toString()
+                    userScriptSeq = null
                     httpErrors = MainFrameHttpErrors()
                 }
                 field = value
@@ -96,6 +103,7 @@ class BrowserHost(
         fun onDownloadRequested(binding: ViewBindingDto, request: DownloadRequest) = Unit
         fun onAppLinkRequested(offer: AppLinkOffer): Boolean = false
         fun canFollowWindowLink(binding: ViewBindingDto): Boolean = false
+        fun onPasswordOffered(offer: RabPasswordOffer) = Unit
     }
 
     fun interface FileChooserListener : Listener {
@@ -106,6 +114,10 @@ class BrowserHost(
     private val appContext: Context = context.applicationContext
     private val formSettings = appContext.getSharedPreferences("rab_forms", Context.MODE_PRIVATE)
     val extensions = RabExtensions(appContext)
+    val userScripts = RabUserScripts(appContext)
+    private val passwordOptions = appContext.getSharedPreferences("rab_password_options", Context.MODE_PRIVATE)
+    val vaultEnabled get() = passwordOptions.getBoolean("enabled", true)
+    private var lastPasswordOfferAt = 0L
     val autofillEnabled get() = formSettings.getBoolean("enabled", true)
     private val fileChooserRules = FileChooserRules()
     private val savedBundles = object : LinkedHashMap<String, Pair<Long, Bundle>>(16, 0.75f, true) {
@@ -570,6 +582,7 @@ class BrowserHost(
         instances[tabId] = inst
         viewInstanceByWebView[webView] = inst
         webView.webViewClient = M0WebViewClient(inst)
+        installPasswordChannel(inst)
 
         container.addView(
             webView,
@@ -699,6 +712,95 @@ class BrowserHost(
             instance.binding.navSeq == instance.committedSeq && view.visibility == android.view.View.VISIBLE
         val origin = if (eligible) webOrigin(instance.lastTopUrl)?.takeIf { it == webOrigin(view.url) } else null
         view.allowForms(origin, cancelPrevious = !autofillEnabled || instance.lastManualError != null || instance.sslErrorPending)
+        if (passwordPageEligible(instance)) {
+            val source = requireNotNull(webOrigin(instance.lastTopUrl))
+            view.evaluateJavascript(RabPasswordPage.install(source, instance.passwordToken), null)
+        }
+    }
+
+    fun setVaultEnabled(enabled: Boolean) {
+        ensureMainThread()
+        passwordOptions.edit().putBoolean("enabled", enabled).apply()
+        if (enabled) getSelectedViewInstance()?.let(::updateForms)
+    }
+
+    private fun passwordPageEligible(inst: ViewInstance): Boolean = vaultEnabled && inst.mode == 0 &&
+        getSelectedViewInstance() === inst && !inst.destroyed && inst.committedSeq == inst.binding.navSeq &&
+        inst.lastManualError == null && !inst.sslErrorPending && inst.webView.isShown &&
+        NavigationSecurityPolicy.isHttps(inst.lastTopUrl) && webOrigin(inst.lastTopUrl) == webOrigin(inst.webView.url) &&
+        bridge.snapshot().tabs.any { it.tabId == inst.tabId && !it.loading }
+
+    private fun installPasswordChannel(inst: ViewInstance) {
+        if (inst.mode != 0 || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        WebViewCompat.addWebMessageListener(inst.webView, RabPasswordPage.BRIDGE, setOf("https://*")) { _, message, source, mainFrame, _ ->
+            if (!mainFrame || !passwordPageEligible(inst) || webOrigin(source.toString()) != webOrigin(inst.lastTopUrl))
+                return@addWebMessageListener
+            val text = runCatching { message.data }.getOrNull() ?: return@addWebMessageListener
+            if (text.length > 8_000) return@addWebMessageListener
+            runCatching {
+                val row = org.json.JSONObject(text)
+                if (row.optString("token") != inst.passwordToken) return@runCatching
+                offerPassword(inst, row.getString("username"), row.getString("password"))
+            }
+        }
+    }
+
+    private fun offerPassword(inst: ViewInstance, username: String, password: String) {
+        if (!passwordPageEligible(inst)) return
+        val origin = webOrigin(inst.lastTopUrl) ?: return
+        if (runCatching { RabPasswordVault.validate(origin, username, password) }.isFailure) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastPasswordOfferAt != 0L && now - lastPasswordOfferAt < 10_000L) return
+        lastPasswordOfferAt = now
+        val offer = RabPasswordOffer(inst.binding, origin, username, password)
+        inst.markSensitiveForm()
+        synchronized(listeners) { listeners.toList() }.forEach { it.onPasswordOffered(offer) }
+    }
+
+    fun capturePassword(): Boolean {
+        ensureMainThread()
+        val inst = getSelectedViewInstance() ?: return false
+        if (!passwordPageEligible(inst)) return false
+        val binding = inst.binding
+        val origin = webOrigin(inst.lastTopUrl) ?: return false
+        inst.webView.evaluateJavascript(RabPasswordPage.capture(origin)) { result ->
+            if (inst.binding != binding || !passwordPageEligible(inst)) return@evaluateJavascript
+            runCatching {
+                val row = org.json.JSONObject(result)
+                offerPassword(inst, row.getString("username"), row.getString("password"))
+            }.onFailure { emitPageState(inst, "未识别到唯一的可见账号密码表单，请先输入登录信息") }
+        }
+        return true
+    }
+
+    fun fillPassword(credential: RabCredential): Boolean {
+        ensureMainThread()
+        val inst = getSelectedViewInstance() ?: return false
+        if (!passwordPageEligible(inst) || webOrigin(inst.lastTopUrl) != credential.origin) return false
+        val binding = inst.binding
+        val script = RabPasswordPage.fill(credential, inst.webView.url ?: return false, inst.passwordToken)
+        inst.markSensitiveForm()
+        inst.webView.evaluateJavascript(script) { result ->
+            if (inst.binding == binding && passwordPageEligible(inst)) emitPageState(inst,
+                if (result == "true") "已填入账号密码，请核对后自行登录" else "未找到唯一的登录表单，请先点按账号框")
+        }
+        return true
+    }
+
+    private fun runUserScripts(inst: ViewInstance, url: String) {
+        if (inst.mode != 0 || inst.destroyed || inst.lastManualError != null || inst.sslErrorPending ||
+            inst.committedSeq != inst.binding.navSeq || inst.userScriptSeq == inst.binding.navSeq) return
+        inst.userScriptSeq = inst.binding.navSeq
+        for (script in userScripts.installed.filter { it.appliesTo(url) }) {
+            val binding = inst.binding
+            val execute = Runnable {
+                if (!inst.destroyed && inst.binding == binding && inst.webView.url == url &&
+                    inst.lastManualError == null && !inst.sslErrorPending &&
+                    userScripts.installed.any { it.id == script.id && it.appliesTo(url) })
+                    inst.webView.evaluateJavascript(script.javascript(url), null)
+            }
+            if (script.runAt == "document-idle") inst.webView.postDelayed(execute, 150) else execute.run()
+        }
     }
 
     /** Explicit fallback for forms where the provider has not seen a submit.
@@ -960,11 +1062,13 @@ class BrowserHost(
                     applyExtensions(inst, topUrl)
                     updateForms(inst)
                     val statusText = if (delta.toastCode == "ssl_error_cancelled") {
+                        // No scripts execute on a failed document.
                         "证书验证失败，已中止连接"
                     } else {
                         NavigationSecurityPolicy.statusForNavigation(topUrl, inst.navStartTopUrl)
                     }
                     emitPageState(inst, statusText)
+                    runUserScripts(inst, topUrl)
                 }
             } catch (_: BridgeException) {
             }
@@ -1243,7 +1347,7 @@ class BrowserHost(
             bridge.unbindView(tabId, inst.binding.viewId)
         } catch (_: Throwable) {
         }
-        if (saveBundle && inst.mode == 0 && inst.lastManualError == null && !inst.sslErrorPending) {
+        if (saveBundle && inst.mode == 0 && !inst.sensitiveForm && inst.lastManualError == null && !inst.sslErrorPending) {
             try {
                 val b = Bundle()
                 inst.webView.saveState(b)
