@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,12 +65,17 @@ private val spectrum = (0..12).map { Color.hsv(it * 30f, .8f, .98f) }
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RabPalette(rgb: Int, choose: (Int) -> Unit, customize: () -> Unit, modifier: Modifier = Modifier,
-    revealCustomSelection: Boolean = false) {
+    customViewportHeight: Int = 0) {
     val colors = MaterialTheme.colorScheme
     val reveal = remember { BringIntoViewRequester() }
     var placed by remember { mutableStateOf(false) }
-    LaunchedEffect(revealCustomSelection, placed, rgb) {
-        if (revealCustomSelection && placed && presets.none { it.second == rgb }) reveal.bringIntoView()
+    // A rotated mixer can deliver its last keyboard inset after the page
+    // has settled. React to viewport changes, never to the user's scrolling.
+    LaunchedEffect(customViewportHeight, placed, rgb) {
+        if (customViewportHeight > 0 && placed && presets.none { it.second == rgb }) {
+            withFrameNanos { }
+            reveal.bringIntoView()
+        }
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
         val screen = LocalConfiguration.current
@@ -164,6 +170,12 @@ internal fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> 
     val colors = MaterialTheme.colorScheme
     RabGlassDialog(onDismiss, Modifier.testTag("color_mixer")) {
         val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        fun endEditing() {
+            // The dialog still owns the input connection at this point.
+            keyboard?.hide()
+            focus.clearFocus()
+        }
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 18.dp)) {
             Text("自定颜色", Modifier.semantics { heading() }, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -184,7 +196,7 @@ internal fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> 
                     prefix = { Text("#") }, label = { Text("六位色值") }, isError = !valid,
                     shape = RoundedCornerShape(16.dp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }))
+                    keyboardActions = KeyboardActions(onDone = { endEditing() }))
             }
             listOf("色相", "饱和度", "亮度").forEachIndexed { i, label ->
                 ColorChannel(i, label, channels) { number ->
@@ -196,12 +208,12 @@ internal fun ColorMixer(original: Int, onDismiss: () -> Unit, onApply: (Int) -> 
         HorizontalDivider(color = colors.onSurface.copy(.12f))
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = {
-                focus.clearFocus()
+                endEditing()
                 onDismiss()
             }, modifier = Modifier.testTag("mixer_cancel")) { Text("取消") }
             TextButton(onClick = {
                 if (valid) {
-                    focus.clearFocus()
+                    endEditing()
                     onApply(value)
                 }
             }, enabled = valid,

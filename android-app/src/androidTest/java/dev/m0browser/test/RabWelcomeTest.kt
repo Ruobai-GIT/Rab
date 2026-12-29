@@ -11,10 +11,13 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.WindowManager
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
@@ -43,8 +46,29 @@ class RabWelcomeTest {
     }
     private fun customColorIsVisible() {
         val row = node("accent_custom")
-        rule.waitUntil(10_000L) { row.isDisplayed() }
+        // On Android 10 the keyboard may finish resizing the viewport after
+        // the dialog gives focus back. Check a fully visible, stationary row.
+        fun keyboardClosed() = M0TestSupport.runOnMainSyncReturn {
+            val decor = rule.activity.window.decorView
+            val insets = ViewCompat.getRootWindowInsets(decor)
+            decor.hasWindowFocus() && insets?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
+        var previous: Rect? = null
+        rule.waitUntil(10_000L) {
+            val bounds = if (keyboardClosed() && row.isDisplayed()) {
+                val item = row.fetchSemanticsNode()
+                item.boundsInRoot.takeIf {
+                    it.height > 1f && it.width > 1f &&
+                        it.height >= item.size.height - 1f && it.width >= item.size.width - 1f
+                }
+            } else null
+            val stable = bounds != null && bounds == previous
+            previous = bounds
+            stable
+        }
+        assertTrue("Color mixer left the keyboard open", keyboardClosed())
         row.assertIsDisplayed().assertTextContains("#2468AE")
+        assertEquals(previous, row.fetchSemanticsNode().boundsInRoot)
     }
     private fun more() {
         tap("page_menu")

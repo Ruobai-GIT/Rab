@@ -8,6 +8,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -155,8 +156,9 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
             WelcomeActions(step, role, accent, intro.asState(), depart, compact, position,
                 advance = { if (step < 2) step++ }, finish = finish)
         }
+        val scroll = rememberScrollState()
         val body: @Composable () -> Unit = {
-            WelcomeBody(step, compact, rgb, choose, customize, intro.asState(), position, role)
+            WelcomeBody(step, compact, rgb, choose, customize, intro.asState(), position, role, scroll)
         }
         if (wide) {
             Row(safe, verticalAlignment = Alignment.CenterVertically,
@@ -166,7 +168,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
                     WelcomeNavigation(step, ::back, finish, Modifier.align(Alignment.TopCenter))
                 }
                 Column(Modifier.weight(.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         body()
                     }
@@ -176,7 +178,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
         } else {
             Column(safe, horizontalAlignment = Alignment.CenterHorizontally) {
                 WelcomeNavigation(step, ::back, finish)
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     WelcomeLogo(hero, intro.asState(), position, depart, accent, anchor)
                     body()
@@ -310,7 +312,7 @@ private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifie
 
 @Composable
 private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> Unit, customize: () -> Unit,
-    intro: State<Float>, position: State<Float>, role: RabBrowserRole) {
+    intro: State<Float>, position: State<Float>, role: RabBrowserRole, scroll: ScrollState) {
     val colors = MaterialTheme.colorScheme
     val padding = if (compact) 5.dp else 12.dp
     Column(Modifier.fillMaxWidth().padding(vertical = padding), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -363,7 +365,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                     translationY = (1f - t) * 12.dp.toPx()
                 }.padding(top = if (compact) 2.dp else 10.dp)
                 .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true),
-                revealCustomSelection = step == 1 && ready)
+                customViewportHeight = if (step == 1 && ready) scroll.viewportSize else 0)
         }
     }
 }
