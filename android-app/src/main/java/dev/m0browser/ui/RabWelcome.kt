@@ -2,35 +2,36 @@ package dev.m0browser.ui
 
 import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy as TextCompositing
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -53,7 +54,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -256,6 +256,28 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
 
 private fun paletteAmount(position: Float) = (1f - abs(position - 1f)).coerceIn(0f, 1f)
 
+/** Soften the two cut edges as type rolls past. Isolate only the moving
+ * text, so the mask never erases the sky or the button underneath it. */
+private fun Modifier.rollingEdges(position: State<Float>) = graphicsLayer {
+    clip = true
+    val t = paletteAmount(position.value)
+    if (t > 0f && t < 1f) compositingStrategy = TextCompositing.Offscreen
+}.drawWithCache {
+    val edge = minOf(.21f, 8.sp.toPx() / size.height.coerceAtLeast(1f))
+    val ink = Color.Black
+    val mask = Brush.verticalGradient(
+        0f to ink, edge * .25f to ink.copy(.84f), edge * .75f to ink.copy(.16f),
+        edge to Color.Transparent, 1f - edge to Color.Transparent,
+        1f - edge * .75f to ink.copy(.16f), 1f - edge * .25f to ink.copy(.84f), 1f to ink,
+    )
+    onDrawWithContent {
+        drawContent()
+        val t = paletteAmount(position.value)
+        val fade = ease(minOf(t, 1f - t), 0f, .12f)
+        if (fade > 0f) drawRect(mask, alpha = fade, blendMode = BlendMode.DstOut)
+    }
+}
+
 /** The palette sits below the two shorter pages. Roll each text band with the
  * dial, joining the two measured edges so different line counts never overlap.
  * Reading position in layout also lets Back retrace a partly completed turn. */
@@ -263,7 +285,7 @@ private fun paletteAmount(position: Float) = (1f - abs(position - 1f)).coerceIn(
 private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifier,
     text: @Composable (Int) -> Unit) {
     val outer by remember(position) { derivedStateOf { if (position.value > 1f) 2 else 0 } }
-    Layout(modifier = modifier.fillMaxWidth().clipToBounds(), content = {
+    Layout(modifier = modifier.fillMaxWidth().rollingEdges(position), content = {
         Box(Modifier.blockWhen(step != outer), contentAlignment = Alignment.Center) { text(outer) }
         Box(Modifier.blockWhen(step != 1), contentAlignment = Alignment.Center) { text(1) }
     }) { slots, bounds ->
@@ -346,6 +368,32 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
     }
 }
 
+/** A held press compresses just the drawn face. Keep the hit area stable and
+ * avoid leaving a dark ripple behind the next label after the finger lifts. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WelcomeButton(tag: String, fill: Color, enabled: Boolean, onClick: () -> Unit,
+    content: @Composable RowScope.() -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val held by interaction.collectIsPressedAsState()
+    val pressure = animateFloatAsState(if (held) .976f else 1f,
+        if (held) tween(90, easing = SafariMotion.settle) else spring(dampingRatio = 1f, stiffness = 550f),
+        visibilityThreshold = .0001f, label = "welcome press")
+    val feedback = remember {
+        RippleConfiguration(rippleAlpha = RippleAlpha(draggedAlpha = .16f, focusedAlpha = .12f,
+            hoveredAlpha = .08f, pressedAlpha = 0f))
+    }
+    CompositionLocalProvider(LocalRippleConfiguration provides feedback) {
+        Button(onClick = onClick, enabled = enabled, interactionSource = interaction, shape = CircleShape,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag).drawWithContent {
+                scale(pressure.value) { this@drawWithContent.drawContent() }
+            }.border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.44f), Color.Transparent)), CircleShape),
+            colors = ButtonDefaults.buttonColors(containerColor = fill,
+                contentColor = if (fill.luminance() > .179f) Color.Black else Color.White),
+            content = content)
+    }
+}
+
 @Composable
 private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>, intro: State<Float>,
     depart: State<Float>, compact: Boolean, position: State<Float>, advance: () -> Unit, finish: () -> Unit) {
@@ -370,40 +418,32 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
             drawLine(accent.value, cursor - Offset(half, 0f), cursor + Offset(half, 0f),
                 size.height, cap = StrokeCap.Round)
         }
-        val ask = step == 2 && !role.isDefault && !role.unavailable
-        val action = when {
-            step < 2 -> "继续"
-            ask -> "设为默认浏览器"
-            else -> "开始浏览"
-        }
+        val canAsk = !role.isDefault && !role.unavailable
+        val ask = step == 2 && canAsk
         val tag = when {
             step < 2 -> "welcome_next"
             ask -> "welcome_default"
             else -> "welcome_finish"
         }
-        Button(onClick = {
+        WelcomeButton(tag, accent.value, enabled = !role.pending, onClick = {
             when {
                 position.value != step.toFloat() || !available -> Unit
                 step < 2 -> advance()
                 ask -> role.request()
                 else -> finish()
             }
-        }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
-            .border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.44f), Color.Transparent)), CircleShape),
-            enabled = !role.pending, shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = accent.value,
-                contentColor = if (accent.value.luminance() > .179f) Color.Black else Color.White)) {
-            // Keep the aperture the full button width as the longer role label
-            // moves in. The two lines travel together without overlapping.
-            AnimatedContent(action, Modifier.fillMaxWidth().clipToBounds(), contentAlignment = Alignment.Center,
-                transitionSpec = {
-                    val direction = if (step < 2) 1 else -1
-                    val slide = tween<IntOffset>(235, easing = SafariMotion.edit)
-                    (slideInVertically(slide) { it * direction } togetherWith
-                        slideOutVertically(slide) { -it * direction }).using(null)
-                },
-                label = "welcome action") { text ->
-                Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }) {
+            // The first two steps share one stationary label. On the last
+            // turn the button follows the title, including a mid-turn Back.
+            val actionPosition = remember(position) { derivedStateOf { position.value.coerceAtLeast(1f) } }
+            WelcomeTextBand(step.coerceAtLeast(1), actionPosition, Modifier) { page ->
+                val label = when {
+                    page < 2 -> "继续"
+                    canAsk -> "设为默认浏览器"
+                    else -> "开始浏览"
+                }
+                Text(label, Modifier.testTag("welcome_action_text"), fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             }
         }
         val later = animateFloatAsState(if (ask) 1f else 0f,

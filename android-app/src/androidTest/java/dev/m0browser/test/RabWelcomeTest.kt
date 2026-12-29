@@ -107,17 +107,70 @@ class RabWelcomeTest {
             File(reports, "welcome-" + name + ".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { image.recycle() }
     }
+    private fun upperFraction(tag: String): Float {
+        val parts = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes()
+            .map { it.boundsInRoot }.sortedBy { it.top }
+        assertEquals(tag, 2, parts.size)
+        assertTrue("Empty $tag during turn", parts.all { it.height > 1f })
+        assertEquals("Unmatched $tag edges", parts[0].bottom, parts[1].top, 1f)
+        return parts[0].height / (parts[0].height + parts[1].height)
+    }
     private fun checkRollingText() {
         for (tag in listOf("welcome_title", "welcome_subtitle")) {
-            // Only the current label should be announced. Inspect the drawn
-            // bounds of both labels in the unmerged tree during the handoff.
+            // Only the current label should be announced. Inspect both in the unmerged tree.
             node(tag).assertExists()
-            val parts = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes()
-                .map { it.boundsInRoot }.sortedBy { it.top }
-            assertEquals(tag, 2, parts.size)
-            assertTrue("Empty $tag during turn", parts.all { it.height > 1f })
-            assertEquals("Unmatched $tag edges", parts[0].bottom, parts[1].top, 1f)
+            upperFraction(tag)
         }
+    }
+    private fun checkActionTurn() {
+        assertEquals("Button and title must turn together", upperFraction("welcome_title"),
+            upperFraction("welcome_action_text"), .035f)
+    }
+    private fun cancelWelcomePress() {
+        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return
+        fun button() = node("welcome_next").assertIsEnabled().fetchSemanticsNode().boundsInRoot
+        val target = button()
+        rule.onRoot().performTouchInput { down(target.center) }
+        try {
+            rule.waitForIdle()
+            assertEquals("Held button lost part of its hit area", target, button())
+            shot("17-press-held")
+        } finally { rule.onRoot().performTouchInput { cancel() } }
+        rule.waitForIdle()
+        assertEquals(target, button())
+        node("welcome_title").assertTextEquals("欢迎使用 Rab")
+        node("welcome_next").assertTextEquals("继续")
+        shot("17-press-cancelled")
+    }
+    private fun reverseRoleTurn(held: Boolean) {
+        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return
+        rule.mainClock.autoAdvance = false
+        try {
+            node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeBy(128)
+            checkActionTurn()
+            if (held) node("welcome_finish").assertTextEquals("开始浏览")
+            else node("welcome_default").assertTextEquals("设为默认浏览器")
+            shot("16-role-return-0000")
+            node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
+            for (ms in 32..512 step 32) {
+                rule.mainClock.advanceTimeBy(32)
+                if (ms == 96) {
+                    checkActionTurn()
+                    node("welcome_next").assertTextEquals("继续")
+                }
+                shot("16-role-return-" + ms.toString().padStart(4, '0'))
+            }
+        } finally { rule.mainClock.autoAdvance = true }
+        rule.waitForIdle()
+        node("welcome_title").assertTextEquals("选择主题色")
+        node("welcome_next").assertIsEnabled().assertTextEquals("继续")
+        node("welcome_default").assertDoesNotExist()
+        node("welcome_later").assertDoesNotExist()
+        customColorIsVisible()
+        assertFalse(settings.getBoolean("welcomed", false))
+        val manager = requireNotNull(app.getSystemService(RoleManager::class.java))
+        assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))
     }
     private fun sample(tag: String, phase: String, duration: Int, interval: Int = 32) {
         if (!capture || !ValueAnimator.areAnimatorsEnabled()) return tap(tag)
@@ -138,6 +191,7 @@ class RabWelcomeTest {
                     node("accent_0").assertDoesNotExist()
                 }
                 if ((phase == "02-palette" || phase == "05-role") && t == 128) checkRollingText()
+                if (phase == "05-role" && t == 128) checkActionTurn()
                 shot(phase + "-" + t.toString().padStart(4, '0'))
             }
         } finally { rule.mainClock.autoAdvance = true }
@@ -217,6 +271,7 @@ class RabWelcomeTest {
         node("page_menu").assertDoesNotExist()
         node("welcome_next").assertTextEquals("继续")
         shot("01-start")
+        cancelWelcomePress()
         reversePaletteTurn()
         sample("welcome_next", "02-palette", 512, interval = 16)
         node("welcome_title").assertTextEquals("选择主题色")
@@ -257,6 +312,7 @@ class RabWelcomeTest {
         ready()
         node("color_mixer").assertDoesNotExist()
         customColorIsVisible()
+        reverseRoleTurn(held)
         sample("welcome_next", "05-role", 512)
         shot("06-role")
         tap("welcome_back")
