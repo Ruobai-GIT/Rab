@@ -520,6 +520,19 @@ fi
 run_class "BridgeReleaseTest" -e expectPageSize "$EXPECT_PAGE_SIZE" -e expectAbi "$EXPECT_ABI"
 configure_art_metrics
 
+# Validate the new credential and script paths before the long screenshot suite.
+# A failed smoke check still uploads its logs, and cannot yield a releasable run.
+feature_failures_before=$FAILURES_COUNT
+run_class "RabUserScriptsTest"
+run_class "RabPasswordVaultTest"
+if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
+  source "$ROOT_DIR/scripts/run_vault_fixture.sh"
+fi
+if [[ "$FAILURES_COUNT" != "$feature_failures_before" ]]; then
+  echo "Credential/script smoke checks failed; see uploaded instrumentation logs"
+  exit 1
+fi
+
 # On API 36+, Android 16 can silently run non-16KB-aligned native libraries in "page-size compat mode"
 # instead of failing to load them. Verify our app is NOT in compat mode so 16KB support is genuine.
 sdk_int=$(adb_cmd shell getprop ro.build.version.sdk | tr -d '\r' || echo 0)
@@ -572,11 +585,8 @@ fi
 run_class "WindowLinkTest"
 run_class "PageEdgeTest" -e captureMotion true
 run_class "RabFeaturesTest" -e captureMotion true
-run_class "RabUserScriptsTest"
-run_class "RabPasswordVaultTest"
 if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
   source "$ROOT_DIR/scripts/run_autofill_fixture.sh"
-  source "$ROOT_DIR/scripts/run_vault_fixture.sh"
 fi
 if [ "$SUITE" = "full" ]; then
   run_class "BrowserIdentityTest" -e captureMotion true
