@@ -732,16 +732,24 @@ class BrowserHost(
 
     private fun installPasswordChannel(inst: ViewInstance) {
         if (inst.mode != 0 || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
-        WebViewCompat.addWebMessageListener(inst.webView, RabPasswordPage.BRIDGE, setOf("https://*")) { _, message, source, mainFrame, _ ->
-            if (!mainFrame || !passwordPageEligible(inst) || webOrigin(source.toString()) != webOrigin(inst.lastTopUrl))
-                return@addWebMessageListener
-            val text = runCatching { message.data }.getOrNull() ?: return@addWebMessageListener
-            if (text.length > 8_000) return@addWebMessageListener
-            runCatching {
-                val row = org.json.JSONObject(text)
-                if (row.optString("token") != inst.passwordToken) return@runCatching
-                offerPassword(inst, row.getString("username"), row.getString("password"))
+        try {
+            // Browser destinations are arbitrary. WebView accepts a full wildcard,
+            // but not a scheme-only wildcard. Every incoming message is untrusted.
+            // This one-way channel exposes no native operations or stored passwords.
+            WebViewCompat.addWebMessageListener(inst.webView, RabPasswordPage.BRIDGE, setOf("*")) { _, message, source, mainFrame, _ ->
+                if (!mainFrame || !passwordPageEligible(inst) || !NavigationSecurityPolicy.isHttps(source.toString()) ||
+                    webOrigin(source.toString()) != webOrigin(inst.lastTopUrl)) return@addWebMessageListener
+                val text = runCatching { message.data }.getOrNull() ?: return@addWebMessageListener
+                if (text.length > 8_000) return@addWebMessageListener
+                runCatching {
+                    val row = org.json.JSONObject(text)
+                    if (row.optString("token") != inst.passwordToken) return@runCatching
+                    offerPassword(inst, row.getString("username"), row.getString("password"))
+                }
             }
+        } catch (_: RuntimeException) {
+            // A vendor provider can advertise an API it cannot register. Manual
+            // capture remains available without preventing the page from opening.
         }
     }
 

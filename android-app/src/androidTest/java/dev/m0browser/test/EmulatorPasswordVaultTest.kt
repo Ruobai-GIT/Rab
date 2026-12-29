@@ -80,7 +80,20 @@ class EmulatorPasswordVaultTest {
             }
             M0TestSupport.loadUrlBlocking(host, tab, page)
             M0TestSupport.waitForJsTrue(host, tab, "!!window.__rabCredentialDocument", "password hook installed")
-            assertTrue(main { host.capturePassword() })
+            check(androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER))
+            main { host.getViewInstance(tab)!!.webView.evaluateJavascript("""
+                rabCredentialSubmit.postMessage(JSON.stringify({token:'wrong-document',username:'blocked',password:'blocked'}));
+                try { rabCredentialSubmit.postMessage(new ArrayBuffer(8)); } catch(e) {}
+                const frame=document.createElement('iframe');
+                frame.srcdoc='<script>rabCredentialSubmit.postMessage(JSON.stringify({token:parent.__rabCredentialDocument,username:"blocked",password:"blocked"}));</script>';
+                frame.onload=()=>document.body.dataset.rabFrameChecked='yes';
+                document.body.appendChild(frame);
+            """.trimIndent(), null) }
+            M0TestSupport.waitForJsTrue(host, tab, "document.body.dataset.rabFrameChecked==='yes'", "untrusted messages processed")
+            rule.waitForIdle()
+            rule.onNodeWithTag("vault_save_prompt").assertDoesNotExist()
+            main { host.getViewInstance(tab)!!.webView.evaluateJavascript(
+                "document.forms[0].dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));", null) }
             rule.waitUntil(10_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(main { rule.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 })
             rule.onNodeWithTag("vault_save_confirm").performClick()
@@ -91,6 +104,11 @@ class EmulatorPasswordVaultTest {
             assertFalse(encoded.contains("rab-fixture-secret"))
             assertFalse(encoded.contains("rab-fixture-account"))
             assertFalse(encoded.contains(TestPages.ORIGIN))
+            // Preserve coverage of the explicit fallback as well as the automatic channel.
+            Thread.sleep(10_100)
+            assertTrue(main { host.capturePassword() })
+            rule.waitUntil(10_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("暂不保存").performClick()
             vault.prepareUnlock(); authenticate(); vault.unlock()
             val row = vault.summaries().single()
             assertEquals("rab-fixture-account", row.username)

@@ -58,8 +58,10 @@ data class RabUserScript(val id: String, val name: String, val source: String, v
             val inert = setOf("namespace", "version", "description", "author", "homepage", "homepageURL",
                 "supportURL", "license", "icon", "icon64", "downloadURL", "updateURL", "noframes")
             for (line in lines.subList(begin + 1, end)) {
-                require(line.trim().startsWith("//"))
-                val m = Regex("//\\s*@([a-zA-Z:-]+)(?:\\s+(.*))?").matchEntire(line.trim()) ?: continue
+                val comment = line.trim()
+                if (comment.isEmpty()) continue
+                require(comment.startsWith("//")) { "元数据块只能包含注释和空行" }
+                val m = Regex("//\\s*@([a-zA-Z:-]+)(?:\\s+(.*))?").matchEntire(comment) ?: continue
                 val key = m.groupValues[1]; val value = m.groupValues[2].trim()
                 require(key in inert || key in setOf("name", "match", "exclude-match", "run-at", "grant")) { "暂不支持 @$key" }
                 data.getOrPut(key) { mutableListOf() }.add(value)

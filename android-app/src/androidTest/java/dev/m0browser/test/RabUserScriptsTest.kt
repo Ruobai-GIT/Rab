@@ -28,6 +28,7 @@ class RabUserScriptsTest {
 
     @Test fun metadataAndMatchingRespectHttpsHostAndPathBoundaries() {
         val script = RabUserScript.parse(source())
+        assertEquals(script.name, RabUserScript.parse(source().replace("// @grant none", "\n  \n// @grant none\n")).name)
         assertTrue(script.matchesUrl("https://example.test/path?a=1"))
         assertTrue(script.matchesUrl("https://sub.example.test/path/next"))
         assertFalse(script.matchesUrl("https://private.example.test/path"))
@@ -47,6 +48,7 @@ class RabUserScriptsTest {
             "// @resource file https://example.test/data", "// @connect *", "// @run-at document-start",
             "// @include *", "// @run-at invalid")) rejects(source(line))
         rejects(source().replace("// @grant none", ""))
+        rejects(source("document.title='invalid metadata';"))
         rejects(source().replace("// @match https://*.example.test/path*", "// @match file:///*"))
         rejects(source() + "x".repeat(RabUserScript.FILE_LIMIT))
         assertTrue(runCatching { RabUserScript.read(ByteArray(RabUserScript.FILE_LIMIT + 1).inputStream()) }.isFailure)
@@ -72,8 +74,9 @@ class RabUserScriptsTest {
     @Test fun authorizedScriptRunsOnceOnReloadAndNeverInPrivateOrErrorPages() {
         M0TestSupport.waitUntil("real browser", 30_000) { main { rule.activity.isRealBridgeReadyForTest() } }
         val host = main { rule.activity.hostForTest() }
-        val text = source(body = "document.body.dataset.rabScript=String(Number(document.body.dataset.rabScript||0)+1);")
+        val text = source(body = "GM_addStyle('body { line-height: 2; }').dataset.rabFixture='style';document.body.dataset.rabScript=String(Number(document.body.dataset.rabScript||0)+1);")
             .replace("https://*.example.test/path*", TestPages.ORIGIN + "/test/*")
+            .replace("@grant none", "@grant GM_addStyle")
         val script = main { host.userScripts.install(text) }
         val tabs = mutableListOf<String>()
         try {
@@ -81,7 +84,12 @@ class RabUserScriptsTest {
             val tab = main { host.openTab(0) }.also { tabs.add(it) }
             M0TestSupport.loadUrlBlocking(host, tab, TestPages.BASE + "p9861.html")
             M0TestSupport.waitForJsTrue(host, tab, "document.body.dataset.rabScript==='1'", "script ran once")
+            M0TestSupport.waitForJsTrue(host, tab, "!!document.querySelector('style[data-rab-fixture=style]')", "GM_addStyle created a page style")
+            val beforeReload = main { host.getViewInstance(tab)!!.binding.navSeq }
             main { host.reloadSelected() }
+            M0TestSupport.waitUntil("new reload document committed") { main {
+                host.getViewInstance(tab)?.let { it.binding.navSeq > beforeReload && it.committedSeq == it.binding.navSeq } == true
+            } }
             M0TestSupport.waitForJsTrue(host, tab, "document.body.dataset.rabScript==='1'", "script ran after reload")
             if (main { (rule.activity.application as dev.m0browser.M0Application).ensureProfileController().multiProfileSupported }) {
                 val privateTab = main { host.openTab(1) }.also { tabs.add(it) }
