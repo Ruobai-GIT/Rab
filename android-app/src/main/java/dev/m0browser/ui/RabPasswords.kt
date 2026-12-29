@@ -32,7 +32,7 @@ internal fun RabSettingsDialog(title: String, tag: String, dismiss: () -> Unit, 
     RabGlassDialog(dismiss, Modifier.testTag(tag).semantics { paneTitle = title }, secure = tag == "passwords") {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, color = colors.onSurface,
-                fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
+                fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
             GlyphButton(SafariIcons.Close, "关闭", Modifier.testTag(tag + "_close"), size = 18.dp, onClick = dismiss)
         }
         HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 5.dp), color = colors.onSurface.copy(.12f))
@@ -45,6 +45,13 @@ internal fun RabSettingsDialog(title: String, tag: String, dismiss: () -> Unit, 
 internal fun SettingsNote(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier.padding(horizontal = 11.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontSize = 14.sp, lineHeight = 21.sp)
+}
+
+@Composable
+internal fun SettingsSection(title: String) {
+    Text(title, Modifier.semantics { heading() }.padding(start = 11.dp, top = 18.dp, bottom = 5.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
+        lineHeight = 20.sp, fontWeight = FontWeight.Medium)
 }
 
 private fun canAutofill(context: Context) = runCatching {
@@ -64,7 +71,7 @@ internal fun RabPasswords(state: BrowserUiState, model: BrowserViewModel) {
     var removal by remember { mutableStateOf<dev.m0browser.browser.RabCredentialSummary?>(null) }
     LaunchedEffect(vault.unlocked) { if (!vault.unlocked) removal = null }
     RabSettingsDialog("账号与密码", "passwords", model::dismissPanel) {
-        Text("本机密码库", Modifier.padding(11.dp), fontWeight = FontWeight.SemiBold)
+        SettingsSection("本机密码库")
         Row(Modifier.fillMaxWidth().testTag("vault_switch").toggleable(vaultEnabled, enabled = normal, role = Role.Switch) {
             model.setVaultEnabled(it); vaultEnabled = model.vaultEnabled
         }.heightIn(min = 54.dp).padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -3,17 +3,13 @@ package dev.m0browser.ui
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,9 +72,9 @@ internal fun RabExtensionPanel(state: BrowserUiState, model: BrowserViewModel) {
             runCatching { picker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
                 .onFailure { notify("无法打开系统文件选择器") }
         }
-        SettingsNote("安装后默认停用。选择一个网站或所有网站后生效，无痕标签页始终停用。")
+        SettingsNote("安装后选择允许的网站。无痕标签页停用。")
         if (installed.isNotEmpty()) {
-            PluginHeading("已安装")
+            SettingsSection("已安装")
             for (entry in installed) key(entry.plugin.id) {
                 ExtensionCard(entry, origin, onRemove = { removal = entry.plugin }) { grant ->
                     val current = model.uiState.value.activePage?.takeIf { it.mode == 0u }
@@ -90,11 +86,11 @@ internal fun RabExtensionPanel(state: BrowserUiState, model: BrowserViewModel) {
                     }
                 }
             }
-            SettingsNote("图片和资源拦截只影响后续请求。需要时请手动刷新网页。")
+            SettingsNote("资源拦截将在下次加载时生效。")
         }
         val available = RabExtension.catalog.filter { plugin -> installed.none { it.plugin.id == plugin.id } }
         if (available.isNotEmpty()) {
-            PluginHeading("内置插件")
+            SettingsSection("内置规则")
             for (plugin in available) {
                 Row(Modifier.fillMaxWidth().padding(start = 11.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -103,12 +99,11 @@ internal fun RabExtensionPanel(state: BrowserUiState, model: BrowserViewModel) {
                         Text(if (plugin.id == "focus") "拦截 3 个常见广告域名的资源" else plugin.description,
                             fontSize = 13.sp, lineHeight = 19.sp, color = colors.onSurfaceVariant)
                     }
-                    FilledTonalButton(onClick = { install(plugin) }, modifier = Modifier.testTag("install_" + plugin.id),
+                    TextButton(onClick = { install(plugin) }, modifier = Modifier.testTag("install_" + plugin.id),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { Text("安装") }
                 }
             }
         }
-        SettingsNote("以上为 Rab 声明式规则插件。用户脚本可在下方单独导入及授权。")
         RabUserScriptSettings(state, model)
     }
     candidate?.let { plugin ->
@@ -130,17 +125,10 @@ internal fun RabExtensionPanel(state: BrowserUiState, model: BrowserViewModel) {
 }
 
 @Composable
-private fun PluginHeading(title: String) {
-    Text(title, Modifier.semantics { heading() }.padding(start = 11.dp, top = 14.dp, bottom = 4.dp),
-        fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
 private fun ExtensionCard(entry: InstalledExtension, origin: String?, onRemove: () -> Unit, change: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val id = entry.plugin.id
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)
-        .rabGlassInset(RoundedCornerShape(16.dp)).padding(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(entry.plugin.name, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
             GlyphButton(SafariIcons.Trash, "卸载" + entry.plugin.name, Modifier.testTag("uninstall_" + id),
@@ -155,7 +143,7 @@ private fun ExtensionCard(entry: InstalledExtension, origin: String?, onRemove: 
         Text(status, Modifier.padding(horizontal = 11.dp, vertical = 4.dp).testTag("scope_" + id),
             color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 20.sp)
         if (origin != null && origin != entry.scope) {
-            OutlinedButton(onClick = { change(origin) }, Modifier.fillMaxWidth().testTag("site_" + id)) {
+            TextButton(onClick = { change(origin) }, Modifier.fillMaxWidth().testTag("site_" + id)) {
                 Text("仅在此网站启用\n" + origin, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
@@ -163,5 +151,7 @@ private fun ExtensionCard(entry: InstalledExtension, origin: String?, onRemove: 
             if (entry.scope != "*") TextButton(onClick = { change("*") }, Modifier.testTag("all_" + id)) { Text("所有网站启用") }
             if (entry.enabled) TextButton(onClick = { change("") }, Modifier.testTag("disable_" + id)) { Text("停用") }
         }
+        HorizontalDivider(Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+            thickness = .6.dp, color = colors.onSurface.copy(.09f))
     }
 }

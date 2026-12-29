@@ -232,6 +232,31 @@ class RabFeaturesTest {
         assertFalse(RabExtensions(context).installed.single { it.plugin.id == "read" }.enabled)
     }
 
+    @Test fun scriptHelpAndPasteReviewRemainReachableWithoutInstalling() {
+        visit()
+        openMore()
+        tap("more_extensions")
+        tap("userscript_help")
+        node("userscript_instructions").assertIsDisplayed()
+        capture("userscript_instructions")
+        node("userscript_help_close").performClick()
+        tap("userscript_paste")
+        val source = """
+            // ==UserScript==
+            // @name UI review fixture
+            // @match https://appassets.androidplatform.net/*
+            // @grant none
+            // ==/UserScript==
+            document.body.dataset.review='yes';
+        """.trimIndent()
+        node("userscript_source").performTextInput(source)
+        node("userscript_check").performClick()
+        node("userscript_install").assertIsDisplayed()
+        rule.onNodeWithText("取消").performClick()
+        assertFalse(main { host.userScripts.installed.any { it.name == "UI review fixture" } })
+        node("extensions_close").performClick()
+    }
+
     @Test fun importedRulesAreBoundedValidatedAndApplyOnlyToExactResourceHosts() {
         val valid = """{"format":1,"id":"fixture","name":"网页阅读","minimumFont":17,"blockHosts":["media.example.test"]}"""
         fun parse(json: String) = RabExtension.importFile(json.byteInputStream())

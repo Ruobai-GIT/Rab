@@ -32,6 +32,7 @@ internal fun RabUserScriptSettings(state: BrowserUiState, model: BrowserViewMode
     var reading by remember { mutableStateOf(false) }
     var grant by remember { mutableStateOf<Pair<RabUserScript, String>?>(null) }
     var removing by remember { mutableStateOf<RabUserScript?>(null) }
+    var help by remember { mutableStateOf(false) }
     fun notify(message: String) = Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     fun checkSource(text: String) {
         runCatching { RabUserScript.parse(text) }.onSuccess { candidate = it; editor = false; source = "" }
@@ -53,17 +54,17 @@ internal fun RabUserScriptSettings(state: BrowserUiState, model: BrowserViewMode
         }
     }
     HorizontalDivider(Modifier.padding(horizontal = 10.dp, vertical = 10.dp))
-    Text("用户脚本 · 油猴兼容", Modifier.padding(11.dp), fontWeight = FontWeight.SemiBold)
+    SettingsSection("用户脚本")
     SheetAction(if (reading) "正在读取…" else "导入 .user.js", SafariIcons.File,
         Modifier.testTag("userscript_import"), enabled = !reading) {
         runCatching { picker.launch(arrayOf("*/*")) }.onFailure { notify("无法打开文件选择器") }
     }
     SheetAction("粘贴用户脚本", SafariIcons.Plus, Modifier.testTag("userscript_paste")) { editor = true }
-    SettingsNote("内置轻量用户脚本引擎。支持 HTTPS @match、@exclude-match、document-end / document-idle、@grant none 和 GM_addStyle。无痕停用，不自动更新或下载依赖。")
-    SettingsNote("脚本与网页拥有相同权限，可以读取该网站的账号密码和页面内容。只安装可信脚本，每个网站需单独授权。暂不支持 GM_xmlhttpRequest、GM 存储、@require、document-start 或完整 Chrome 扩展。")
+    SettingsNote("仅安装可信脚本。授权后可读取网站内容及你输入的密码，每个网站需单独确认。")
+    SheetAction("兼容范围与使用说明", SafariIcons.Page, Modifier.testTag("userscript_help"), disclose = true) { help = true }
     val origin = webOrigin(state.activePage?.confirmedUrl)?.takeIf { it.startsWith("https://") }
     for (script in installed) key(script.id) {
-        Column(Modifier.fillMaxWidth().padding(6.dp).rabGlassInset(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).padding(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp)) {
             Text(script.name, Modifier.padding(5.dp), fontWeight = FontWeight.Medium)
             SettingsNote(if (script.origins.isEmpty()) "已停用" else "授权网站\n" + script.origins.joinToString("\n"))
             if (origin != null && script.matchesUrl(state.activePage?.confirmedUrl.orEmpty()) && origin !in script.origins) {
@@ -75,9 +76,20 @@ internal fun RabUserScriptSettings(state: BrowserUiState, model: BrowserViewMode
                 if (script.origins.isNotEmpty()) TextButton(onClick = { store.disable(script.id); installed = store.installed }) { Text("停用") }
                 TextButton(onClick = { removing = script }) { Text("卸载") }
             }
+            HorizontalDivider(Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
+                thickness = .6.dp, color = MaterialTheme.colorScheme.onSurface.copy(.09f))
         }
     }
-    SettingsNote("启用、停用或卸载后请刷新网页。已运行脚本的网页修改会保留到刷新。此功能并非官方 Tampermonkey。")
+    SettingsNote("油猴兼容子集。启停或卸载后请刷新网页。")
+    if (help) RabGlassAlertDialog(onDismissRequest = { help = false },
+        modifier = Modifier.testTag("userscript_instructions"), title = { Text("用户脚本说明") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("支持 HTTPS @match、@exclude-match、document-end / document-idle、@grant none 和 GM_addStyle。单个脚本最多 128 KB，最多安装 20 个。")
+                Text("脚本与网页在同一环境执行，可以读取页面及你输入、填入的密码。无痕停用，不提供 Rab 密码库读取或 Android 接口。")
+                Text("不支持 GM 网络请求、GM 存储、@require、document-start 或 Chrome 扩展。不会自动更新脚本或下载依赖。")
+                Text("此功能并非官方 Tampermonkey。启用、停用或卸载后请刷新，已运行脚本的修改会保留到刷新。")
+            }
+        }, confirmButton = { TextButton(onClick = { help = false }, Modifier.testTag("userscript_help_close")) { Text("完成") } })
     if (editor) RabGlassAlertDialog(onDismissRequest = { editor = false; source = "" },
         title = { Text("粘贴 .user.js") }, text = {
             OutlinedTextField(source, { source = it.take(RabUserScript.FILE_LIMIT + 1) },
