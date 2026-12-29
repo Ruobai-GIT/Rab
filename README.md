@@ -87,6 +87,7 @@ Rab 是一款面向 Android 10 及以上系统的浏览器。滑动底部地址�
 
 - **Rust** 运行工作区测试和 Clippy。**Android** 使用 JDK 21、Gradle 8.13 和 NDK 28.2，构建混淆 Release、Debug 和测试 APK。CI 核对应用名、版本、签名、双 ABI 原生库与 16 KB 对齐。
 - 三组 GitHub 模拟器都验证起始引导、主题色、底栏、捏合、标签排序、表单隔离、插件授权和规则、浏览器标识、语音回退、二维码、外部跳转和分段下载。结果在 `m0-test-results-*` 中，先看 `suite-summary.json`，再按测试类查日志。
+- Android 15 常规验收在系统动画为 1 倍时先从桌面入口冷启动，记录 `welcome-launch.txt` 和 `welcome-framestats.txt`。之后使用 Compose 测试时钟采集引导截图。前者可检查云端模拟器的实际绘帧耗时，后者用于逐帧检查画面，两者都不能代表真机帧率。
 
 | 系统 | 页大小 | 额外验收 |
 | --- | --- | --- |

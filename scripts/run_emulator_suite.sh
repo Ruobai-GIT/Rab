@@ -330,6 +330,21 @@ adb_cmd shell cmd package compile -m speed -f dev.m0browser || true
 adb_cmd shell cmd package compile -m speed -f dev.m0browser.test || true
 # Settle post-boot CPU churn before launching instrumentation processes.
 sleep 10
+# Observe a real, uninstrumented launcher start on the disposable CI image.
+# No taps, permission prompts or test clock. Leave onboarding unfinished so
+# RabWelcomeTest also verifies that an interrupted first run is still offered.
+# Keep this away from upgrade seeds, where a launch would consume a cold start.
+if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full && -z "${UPGRADE_FROM_RUN_ID:-}" &&
+      "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ && "$(tr -d '\r' < test-results/sdk.txt)" == 35 &&
+      "$(adb_cmd shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]] &&
+      grep -Eq '^animator_duration_scale=(null|1([.]0+)?)$' test-results/animation-scales.txt; then
+  adb_cmd shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+    -n dev.m0browser/.MainActivity | tee test-results/welcome-launch.txt
+  grep -q '^Status: ok' test-results/welcome-launch.txt
+  sleep 4
+  adb_cmd shell dumpsys gfxinfo dev.m0browser framestats > test-results/welcome-framestats.txt
+  grep -q 'IntendedVsync.*FrameCompleted' test-results/welcome-framestats.txt
+fi
 if [ -n "${UPGRADE_FROM_RUN_ID:-}" ]; then
   new_uid=$(package_uid)
   [[ "$old_uid" == "$new_uid" ]]
