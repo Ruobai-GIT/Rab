@@ -36,9 +36,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
@@ -51,10 +54,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.m0browser.ui.RabIntro.ease
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -99,12 +104,18 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
             maxHeight < 760.dp -> 172.dp
             else -> 220.dp
         }.coerceAtMost((maxWidth - 42.dp).coerceAtLeast(0.dp) * .71f)
-        // Keep the three gradient shaders stable during flight. Only their
-        // strength and location change as the scene opens and the page moves.
+        // Only the very soft pools of light share a small compositing layer.
+        // Keep the aperture, dial, lettering and controls at window resolution.
         Box(Modifier.matchParentSize().graphicsLayer().revealFromDial(dial, depart, sky).drawWithCache {
+            val stride = (size.maxDimension / 240f).coerceAtLeast(1f)
+            val w = size.width / stride
+            val h = size.height / stride
+            // One texel of bleed on every side keeps the filtered edges opaque.
+            val padded = IntSize(ceil(w).toInt() + 2, ceil(h).toInt() + 2)
+            val lights = obtainGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
             val strength = if (dark) .23f else .18f
             val wash = accent.value
-            val r = maxOf(size.width * .92f, size.height * .52f, 1f)
+            val r = maxOf(w * .92f, h * .52f, 1f)
             fun light(color: Color) = Brush.radialGradient(listOf(color, color.copy(0f)), Offset.Zero, r)
             val tint = light(wash)
             val blue = light(Color(0xFF75CEFF))
@@ -112,16 +123,21 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
                 val ms = backdropClock
                 val t = ease(ms, 0f, 920f)
                 val journey = position.value / 2f
-                val w = size.width
-                val h = size.height
-                drawRect(lerp(colors.background, sky, t))
-                fun pool(x: Float, y: Float, brush: Brush, opacity: Float) {
-                    translate(x * w, y * h) { drawCircle(brush, r, Offset.Zero, opacity * t) }
+                if (t <= 0f) {
+                    drawRect(colors.background)
+                    return@onDrawBehind
                 }
                 val drift = 1f - ease(ms, 120f, 1510f)
-                pool(.06f + .86f * journey + .33f * drift, .12f + .13f * journey + .25f * drift, tint, strength)
-                pool(.96f - .84f * journey - .27f * drift, .51f - .18f * journey, blue, strength * .78f)
-                pool(.17f + .63f * journey, .88f, tint, strength * .52f)
+                lights.record(size = padded) {
+                    drawRect(lerp(colors.background, sky, t))
+                    fun pool(x: Float, y: Float, brush: Brush, opacity: Float) {
+                        translate(1f + x * w, 1f + y * h) { drawCircle(brush, r, Offset.Zero, opacity * t) }
+                    }
+                    pool(.06f + .86f * journey + .33f * drift, .12f + .13f * journey + .25f * drift, tint, strength)
+                    pool(.96f - .84f * journey - .27f * drift, .51f - .18f * journey, blue, strength * .78f)
+                    pool(.17f + .63f * journey, .88f, tint, strength * .52f)
+                }
+                scale(stride, stride, pivot = Offset.Zero) { translate(-1f, -1f) { drawLayer(lights) } }
             }
         })
         val safe = Modifier.align(Alignment.Center).windowInsetsPadding(WindowInsets.safeDrawing)

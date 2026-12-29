@@ -67,7 +67,8 @@ private class Needle {
     private val outline = Stroke(1.4f)
 
     fun draw(scope: DrawScope, ms: Float) = with(scope) {
-        val alpha = ease(ms, 0f, 190f) * (1f - ease(ms, 1490f, 1570f))
+        // Let the sky cover the previous page before the leading edge catches light.
+        val alpha = ease(ms, 64f, 215f) * (1f - ease(ms, 1490f, 1570f))
         if (alpha == 0f) return@with
         val span = size.minDimension
         val here = center + RabIntro.point(ms) * span
@@ -127,6 +128,7 @@ private class Wake {
         val opacity = ease(u, 0f, .13f) * (1f - ease(u, .83f, .998f))
         if (opacity <= 0f || size.minDimension <= 0f) return@with
         val duration = minOf(ms - RabIntro.Launch, 350f)
+        val sampleMs = duration / count
         silk.reset()
         facet.reset()
         thread.reset()
@@ -142,9 +144,13 @@ private class Wake {
             // Carry the last two samples forward. No boxed points or per-frame list.
             val next = if (i == count) p else RabIntro.point(ms - duration * (i + 1) / count)
             val v = before - next
-            val normal = Offset(-v.y, v.x) / v.getDistance().coerceAtLeast(.000001f)
+            val distance = v.getDistance()
+            val normal = Offset(-v.y, v.x) / distance.coerceAtLeast(.000001f)
+            // A stationary point leaves no wake. Reach full width at 2.1 dial
+            // widths per second, measured across the two adjacent time samples.
+            val stretch = ease(distance, 0f, 2.1f * 2f * sampleMs / 1000f)
             val twist = cos(5f * s)
-            val width = .049f * (4f * k * (1f - k)) * (.44f + .56f * twist * twist)
+            val width = .049f * (4f * k * (1f - k)) * (.44f + .56f * twist * twist) * stretch
             val edge = p + normal * width
             val inner = p - normal * width
             val crease = p + normal * (width * sin(9f * k + 7f * u))
