@@ -53,7 +53,9 @@ internal fun RabAppearance(
             if (palette && !covered) SafariTheme(state.selectedTab?.mode == 1u) {
                 RabPaletteDialog(rgb, { choice = it }, { mixing = true }, model::dismissPanel) { save(false) }
             }
-            AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(195)),
+            // Replays begin over the current page. Settle the backdrop before
+            // the opening needle becomes bright enough to overlap page text.
+            AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(128, easing = SafariMotion.settle)),
                 exit = fadeOut(tween(355, easing = SafariMotion.edit))) {
                 SafariSystemBars(privateMode = false)
                 SafariTheme(privateMode = false) {

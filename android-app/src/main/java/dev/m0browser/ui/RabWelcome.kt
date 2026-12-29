@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.m0browser.ui.RabIntro.ease
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -179,7 +180,7 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
         val settle = ease(ms, 1300f, 1450f) - ease(ms, 1450f, 1740f)
         translationY = size.height * .16f * near
         scaleX = (1f + .074f * near + .014f * settle - .22f * depart.value) *
-            (1f - .12f * (1f - kotlin.math.abs(position.value - 1f)))
+            (1f - .12f * (1f - abs(position.value - 1f)))
         scaleY = scaleX
     }, contentAlignment = Alignment.Center) {
         CompassDial(intro, position, accent)
@@ -193,10 +194,12 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
     val colors = MaterialTheme.colorScheme
     AnimatedContent(step, modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter, transitionSpec = {
         val sign = if (targetState > initialState) 1 else -1
-        val arrival = slideInHorizontally(tween(400, 45, SafariMotion.settle)) { it * sign / 5 } +
-            fadeIn(tween(245, delayMillis = 100))
-        val departure = slideOutHorizontally(tween(220, easing = SafariMotion.edit)) { -it * sign / 6 } +
-            fadeOut(tween(145))
+        // The dial lifts with the changing page height. Keep the horizontal
+        // distance short and overlap the fades so the title never goes dark.
+        val arrival = slideInHorizontally(tween(390, 40, SafariMotion.settle)) { it * sign / 9 } +
+            fadeIn(tween(205, 76, SafariMotion.settle))
+        val departure = slideOutHorizontally(tween(200, easing = SafariMotion.edit)) { -it * sign / 8 } +
+            fadeOut(tween(152, easing = LinearEasing))
         (arrival togetherWith departure).using(SizeTransform(clip = false) { _, _ ->
             tween(465, easing = SafariMotion.travel)
         })
@@ -254,14 +257,18 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
             repeat(3) { i ->
                 drawCircle(colors.onSurface.copy(.19f), size.height / 2f, Offset((8 + 16 * i).dp.toPx(), center.y))
             }
-            val cursor = Offset((8f + 16f * position.value).dp.toPx(), center.y)
-            drawLine(accent.value, cursor - Offset(3.dp.toPx(), 0f), cursor + Offset(3.dp.toPx(), 0f),
+            // Stretch between stops, then let the trailing edge catch up.
+            // This is reversible and uses the same progress as the compass.
+            val pos = position.value
+            val travel = sin(pos * 3.1415927f)
+            val half = (3f + 4.5f * travel * travel).dp.toPx()
+            val cursor = Offset((8f + 16f * pos).dp.toPx(), center.y)
+            drawLine(accent.value, cursor - Offset(half, 0f), cursor + Offset(half, 0f),
                 size.height, cap = StrokeCap.Round)
         }
         val ask = step == 2 && !role.isDefault && !role.unavailable
         val action = when {
-            step == 0 -> "继续"
-            step == 1 -> "下一步"
+            step < 2 -> "继续"
             ask -> "设为默认浏览器"
             else -> "开始浏览"
         }
@@ -282,7 +289,9 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
             enabled = !role.pending, shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = accent.value,
                 contentColor = if (accent.value.luminance() > .179f) Color.Black else Color.White)) {
-            AnimatedContent(action, transitionSpec = { fadeIn(tween(155, 75)) togetherWith fadeOut(tween(95)) },
+            AnimatedContent(action, transitionSpec = {
+                fadeIn(tween(150, 50, SafariMotion.settle)) togetherWith fadeOut(tween(122, easing = LinearEasing))
+            },
                 label = "welcome action") { text ->
                 Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             }

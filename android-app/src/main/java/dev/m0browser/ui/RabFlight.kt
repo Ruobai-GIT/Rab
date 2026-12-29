@@ -14,11 +14,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -57,19 +59,25 @@ private class Needle {
         listOf(frost, Color(0xFFAB83FF), Color(0xFF7443FF), Color(0xFFE6E8FF)),
         Offset(194f, 650f), Offset(477f, 571f),
     )
-    private val light = Brush.radialGradient(listOf(violet.copy(.28f), violet.copy(0f)), Offset.Zero, 225f)
+    private val light = Brush.radialGradient(listOf(violet.copy(.20f), violet.copy(0f)), Offset.Zero, 225f)
+    private val reflection = Brush.linearGradient(
+        listOf(frost.copy(0f), frost.copy(.36f), Color.White.copy(.88f), Color.White.copy(.12f), frost.copy(0f)),
+        Offset(0f, 650f), Offset(138f, 688f),
+    )
+    private val outline = Stroke(1.4f)
 
-    fun draw(scope: DrawScope, ms: Float, u: Float) = with(scope) {
+    fun draw(scope: DrawScope, ms: Float) = with(scope) {
         val alpha = ease(ms, 0f, 190f) * (1f - ease(ms, 1490f, 1570f))
         if (alpha == 0f) return@with
         val span = size.minDimension
-        val here = center + RabIntro.point(u) * span
+        val here = center + RabIntro.point(ms) * span
+        val u = ease(ms, 160f, RabIntro.Dock)
         val open = ease(ms, 16f, 420f)
         val flatten = ease(u, .79f, 1f)
         val bank = 1.42f * (1f - open) + .99f * sin(u * 6.2831855f) * (1f - flatten)
         val depth = 1f + 2.34f * (1f - ease(u, 0f, .39f)) + .56f *
             (ease(u, .45f, .76f) - ease(u, .76f, 1f))
-        val yaw = RabIntro.bearing(u) - 68f * (1f - open)
+        val yaw = RabIntro.bearing(ms) - 68f * (1f - open)
         val zoom = span * RabIntro.UnitScale * depth
         val gloss = alpha * (1f - flatten)
         withTransform({
@@ -86,7 +94,15 @@ private class Needle {
                 drawPath(pointer, enamel, alpha)
                 drawPath(wing, iridescence, gloss * (.71f + .26f * sin(bank)))
                 drawLine(Color.White, Offset(309f, 660f), Offset(475f, 557f), 1.65f, alpha = gloss * .78f)
-                drawPath(pointer, Color.White, gloss * .56f, style = Stroke(1.4f))
+                // One narrow glint passes along the folded faces as they open.
+                // Clip the light to the actual contour, including the notch.
+                val gleam = ease(ms, 86f, 518f)
+                if (gleam > 0f && gleam < 1f) clipPath(pointer) {
+                    withTransform({ translate(10f + 518f * gleam, 0f) }) {
+                        drawRect(reflection, Offset(-60f, 530f), Size(260f, 260f), gloss * .66f)
+                    }
+                }
+                drawPath(pointer, Color.White, gloss * .56f, style = outline)
             }
         }
     }
@@ -106,24 +122,29 @@ private class Wake {
         Offset(-.46f, .18f), Offset(.39f, -.25f),
     )
 
-    fun draw(scope: DrawScope, ms: Float, u: Float) = with(scope) {
+    fun draw(scope: DrawScope, ms: Float) = with(scope) {
+        val u = ease(ms, 160f, RabIntro.Dock)
         val opacity = ease(u, 0f, .13f) * (1f - ease(u, .83f, .998f))
-        if (opacity <= 0f) return@with
-        val tail = RabIntro.progress(ms - 350f)
+        if (opacity <= 0f || size.minDimension <= 0f) return@with
+        val duration = minOf(ms - RabIntro.Launch, 350f)
         silk.reset()
         facet.reset()
         thread.reset()
-        val head = RabIntro.point(u)
+        val head = RabIntro.point(ms)
+        var before = head
+        var p = head
         silk.moveTo(head.x, head.y)
         facet.moveTo(head.x, head.y)
         thread.moveTo(head.x, head.y)
         for (i in 0..count) {
             val k = i.toFloat() / count
-            val s = u + (tail - u) * k
-            val p = RabIntro.point(s)
-            val v = RabIntro.point(s + .002f) - RabIntro.point(s - .002f)
-            val normal = Offset(-v.y, v.x) / v.getDistance().coerceAtLeast(.0001f)
-            val width = .049f * (4f * k * (1f - k)) * (.44f + .56f * cos(5f * s) * cos(5f * s))
+            val s = ease(ms - duration * k, 160f, RabIntro.Dock)
+            // Carry the last two samples forward. No boxed points or per-frame list.
+            val next = if (i == count) p else RabIntro.point(ms - duration * (i + 1) / count)
+            val v = before - next
+            val normal = Offset(-v.y, v.x) / v.getDistance().coerceAtLeast(.000001f)
+            val twist = cos(5f * s)
+            val width = .049f * (4f * k * (1f - k)) * (.44f + .56f * twist * twist)
             val edge = p + normal * width
             val inner = p - normal * width
             val crease = p + normal * (width * sin(9f * k + 7f * u))
@@ -134,6 +155,8 @@ private class Wake {
             right[i * 2 + 1] = inner.y
             fold[i * 2] = crease.x
             fold[i * 2 + 1] = crease.y
+            before = p
+            p = next
         }
         for (i in count downTo 0) {
             silk.lineTo(right[2 * i], right[2 * i + 1])
@@ -162,16 +185,19 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
     // The ribbon slips behind the glass. Only the needle crosses its face.
     Canvas(Modifier.matchParentSize()) {
         val ms = intro.value
-        if (ms < RabIntro.Dock) wake.draw(this, ms, RabIntro.progress(ms))
+        if (ms < RabIntro.Dock) wake.draw(this, ms)
     }
-    Box(Modifier.fillMaxSize(RabIntro.Tile).graphicsLayer {
+    // Keep the shadow inside the translucent render layer. Without this
+    // margin Android crops it to a square until the first fully opaque frame.
+    val margin = 34.dp
+    Box(Modifier.fillMaxSize(RabIntro.Tile).glassLayer(outset = margin) {
         val reveal = ease(intro.value, 640f, 1150f)
         alpha = reveal
         rotationX = 27f * (1f - reveal)
         rotationZ = -9f * (1f - reveal)
         scaleX = .91f + .09f * reveal
         scaleY = scaleX
-        translationY = (1f - reveal) * size.height * .12f
+        translationY = (1f - reveal) * (size.height - 2 * margin.roundToPx()) * .12f
     }.shadow(14.dp, shape, clip = false, ambientColor = tint.value, spotColor = tint.value)
         .clip(shape).background(Color(0xFFF6F6FE)).testTag("welcome_logo")) {
         Image(painterResource(R.drawable.rab_logo), null, Modifier.fillMaxSize().graphicsLayer {
@@ -213,6 +239,6 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
     }
     Canvas(Modifier.matchParentSize()) {
         val ms = intro.value
-        if (ms < 1570f) needle.draw(this, ms, RabIntro.progress(ms))
+        if (ms < 1570f) needle.draw(this, ms)
     }
 }

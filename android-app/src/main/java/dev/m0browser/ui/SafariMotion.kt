@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
@@ -65,8 +66,7 @@ internal object SafariMotion {
 /** Fade the face and its shadow together. Reserve room inside the compositing layer only,
  * keeping the original control bounds and hit targets. Per-draw alpha exposes the shadow's
  * interior through the translucent glass, while a tightly bounded layer cuts off its edges. */
-internal fun Modifier.glassLayer(transform: GraphicsLayerScope.() -> Unit): Modifier {
-    val outset = 16.dp
+internal fun Modifier.glassLayer(outset: Dp = 16.dp, transform: GraphicsLayerScope.() -> Unit): Modifier {
     return layout { measurable, constraints ->
         val pad = outset.roundToPx()
         val extra = pad * 2

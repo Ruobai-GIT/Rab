@@ -112,6 +112,11 @@ class RabWelcomeTest {
                     node("welcome_skip").assertIsDisplayed().assertIsEnabled()
                     node("welcome_next").assertDoesNotExist()
                 }
+                if (phase == "02-palette" && t == 128) {
+                    node("welcome_next").assertIsDisplayed().assertTextEquals("继续")
+                    node("welcome_logo").assertIsDisplayed()
+                    node("welcome_default").assertDoesNotExist()
+                }
                 shot(phase + "-" + t.toString().padStart(4, '0'))
             }
         } finally { rule.mainClock.autoAdvance = true }
@@ -151,9 +156,11 @@ class RabWelcomeTest {
         node("welcome_title").assertTextEquals("欢迎使用 Rab")
         node("welcome_logo").assertIsDisplayed()
         node("page_menu").assertDoesNotExist()
+        node("welcome_next").assertTextEquals("继续")
         shot("01-start")
         sample("welcome_next", "02-palette", 512, interval = 16)
         node("welcome_title").assertTextEquals("选择主题色")
+        node("welcome_next").assertTextEquals("继续")
         node("accent_0").assertIsSelected()
         for ((index, label) in listOf(6 to "纯白", 7 to "纯黑")) {
             node("accent_" + index).performScrollTo().assertContentDescriptionEquals(label).performClick()
