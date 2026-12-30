@@ -48,6 +48,10 @@ class RabWelcomeTest {
         node(tag).assertIsDisplayed().assertIsEnabled().performClick()
         rule.waitForIdle()
     }
+    private fun touchTap(tag: String) {
+        node(tag).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+        rule.waitForIdle()
+    }
     private fun customColorIsVisible() {
         val row = node("accent_custom")
         // On Android 10 the keyboard may finish resizing the viewport after
@@ -154,9 +158,17 @@ class RabWelcomeTest {
             val layouts = mutableListOf<TextLayoutResult>()
             labels[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
             val text = layouts.single()
-            assertFalse("Overflowing $tag label $index", text.hasVisualOverflow)
+            val diagnostic = "text=${text.layoutInput.text.text} size=${text.size} " +
+                "constraints=${text.layoutInput.constraints} bounds=$bounds " +
+                "paragraph=${text.multiParagraph.width}x${text.multiParagraph.height} " +
+                "overflowWidth=${text.didOverflowWidth} overflowHeight=${text.didOverflowHeight} " +
+                (0 until text.lineCount).joinToString { line ->
+                    "line[$line]=(${text.getLineLeft(line)},${text.getLineTop(line)}," +
+                        "${text.getLineRight(line)},${text.getLineBottom(line)})"
+                }
+            assertFalse("Overflowing $tag label $index $diagnostic", text.hasVisualOverflow)
             repeat(text.lineCount) { line ->
-                assertFalse("Ellipsized $tag label $index line $line", text.isLineEllipsized(line))
+                assertFalse("Ellipsized $tag label $index line $line $diagnostic", text.isLineEllipsized(line))
             }
             bounds
         }
@@ -231,7 +243,7 @@ class RabWelcomeTest {
         assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))
     }
     private fun sample(tag: String, phase: String, duration: Int, interval: Int = 32) {
-        if (!ValueAnimator.areAnimatorsEnabled()) return tap(tag)
+        if (!ValueAnimator.areAnimatorsEnabled()) return touchTap(tag)
         rule.mainClock.autoAdvance = false
         try {
             val stableAction = if (phase == "02-palette" || phase == "05-role") {
@@ -306,6 +318,32 @@ class RabWelcomeTest {
     private fun touchAt(point: Offset) {
         rule.onRoot().performTouchInput { down(point); up() }
         rule.waitForIdle()
+    }
+    private fun stableStepTouches(held: Boolean) {
+        val original = rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId }
+        val originalAccent = settings.getInt("accent", 0)
+        more()
+        node("more_welcome").performScrollTo()
+        tap("more_welcome")
+        // With the clock advancing normally, waitForIdle completes each step
+        // before the next physical touch. Transparent transition labels must
+        // never consume a resting button's pointer input.
+        node("welcome_title").assertTextEquals("欢迎使用 Rab")
+        checkWholeText()
+        touchTap("welcome_next")
+        node("welcome_title").assertTextEquals("选择主题色")
+        node("welcome_next").assertIsDisplayed().assertIsEnabled().assertTextEquals("继续")
+        checkWholeText()
+        touchTap("welcome_next")
+        node("welcome_title").assertTextEquals(if (held) "一切就绪" else "用 Rab 打开链接")
+        checkWholeText()
+        touchTap(if (held) "welcome_finish" else "welcome_later")
+        node("welcome").assertDoesNotExist()
+        assertTrue(settings.getBoolean("welcomed", false))
+        assertEquals(originalAccent, settings.getInt("accent", 0))
+        assertEquals(original, rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId })
+        val manager = requireNotNull(app.getSystemService(RoleManager::class.java))
+        assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))
     }
     private fun rapidBackToWelcome() {
         fun titleLabels() = rule.onAllNodesWithTag("welcome_title", useUnmergedTree = true)
@@ -532,6 +570,7 @@ class RabWelcomeTest {
         val restingAction = node("welcome_next").fetchSemanticsNode().boundsInRoot
         tap("welcome_skip")
         node("welcome").assertDoesNotExist()
+        stableStepTouches(held)
         replayRestoresProgressAndGatesInput(restingAction)
         if (ValueAnimator.areAnimatorsEnabled()) {
             // A skip mid-turn must not finish setup twice or navigate the tab.
@@ -550,7 +589,7 @@ class RabWelcomeTest {
         node("page_menu").assertIsDisplayed()
         assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))
         InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
-            putString("welcomeResult", "firstRun=true restored=true custom=true cancel=true roleUnchanged=true replay=true")
+            putString("welcomeResult", "firstRun=true restored=true custom=true cancel=true roleUnchanged=true replay=true stableStepTouch=true")
         })
     }
 }

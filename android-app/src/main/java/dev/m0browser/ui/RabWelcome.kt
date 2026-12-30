@@ -278,8 +278,10 @@ private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifie
     text: @Composable (Int) -> Unit) {
     val outer by remember(position) { derivedStateOf { if (position.value > 1f) 2 else 0 } }
     Layout(modifier = modifier.fillMaxWidth(), content = {
-        Box(Modifier.blockWhen(step != outer), contentAlignment = Alignment.Center) { text(outer) }
-        Box(Modifier.blockWhen(step != 1), contentAlignment = Alignment.Center) { text(1) }
+        Box(if (step != outer) Modifier.clearAndSetSemantics {} else Modifier,
+            contentAlignment = Alignment.Center) { text(outer) }
+        Box(if (step != 1) Modifier.clearAndSetSemantics {} else Modifier,
+            contentAlignment = Alignment.Center) { text(1) }
     }) { slots, bounds ->
         val t = paletteAmount(position.value)
         val upper = slots[0].measure(bounds)
