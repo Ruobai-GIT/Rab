@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -43,7 +44,6 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -139,10 +139,12 @@ private fun BrowserContent(
     }
     if (tab != null && startupDraft.value != null) SideEffect { startupDraft.value = null }
     var addressKeyboardOwned by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
+    val restingFocus = remember { FocusRequester() }
     val ime = LocalSoftwareKeyboardController.current
     fun endEdit() {
-        focus.clearFocus()
+        // Clearing the owner focus lets Android restore the old WebView input connection,
+        // which can enqueue another SHOW before HIDE. Keep native focus in Compose.
+        restingFocus.requestFocus()
         ime?.hide()
         draft = null
     }
@@ -229,7 +231,7 @@ private fun BrowserContent(
         val colors = MaterialTheme.colorScheme
         val canGesture = !covered && draft == null && !chrome.isRunning && !chrome.currentState &&
             state.panel == null && state.appLink == null && state.downloadOffer == null && vault.offer == null
-        Box(Modifier.fillMaxSize().background(colors.background)
+        Box(Modifier.fillMaxSize().focusRequester(restingFocus).focusTarget().background(colors.background)
             .liftToOverview(motion, addressTarget, canGesture && !state.showTabsPanel && (atRest || motion.dragging)) {
                 model.toggleTabsPanel(true)
             }

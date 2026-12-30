@@ -2138,24 +2138,64 @@ class SafariUiTest {
             File(reports, "web-keyboard.txt").writeText(
                 "top=$webOrigin\nbottom=$webBottom\nbarTop=$barTop\nkeyboard=$webKeyboard\nrestored=$windowHeight\n")
             // Back must retain address-keyboard ownership through the final IME frame,
-            // even though native focus can return to the previously edited web field.
+            // without reopening the previously edited web field's input connection.
             val backEditHeights = mutableListOf<Int>()
-            val backObserver = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-                if (bottom - top != oldBottom - oldTop) backEditHeights.add(bottom - top)
+            val backEditTrace = mutableListOf<String>()
+            var backEditPhase = "before-open"
+            val backDecor = rule.activity.window.decorView
+            fun recordBackEdit(event: String) {
+                if (backEditTrace.size < 256) backEditTrace.add(
+                    "time=${android.os.SystemClock.uptimeMillis()} phase=$backEditPhase event=$event " +
+                        "height=${web.height} keyboard=${keyboardHeight()} " +
+                        "webFocused=${web.hasFocus()} nativeFocus=${backDecor.findFocus()?.javaClass?.simpleName}")
             }
-            M0TestSupport.runOnMainSync { web.addOnLayoutChangeListener(backObserver) }
+            val backObserver = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop) {
+                    backEditHeights.add(bottom - top)
+                    recordBackEdit("layout")
+                }
+            }
+            val backFocusObserver = android.view.ViewTreeObserver.OnGlobalFocusChangeListener { old, new ->
+                recordBackEdit("focus-${old?.javaClass?.simpleName}-to-${new?.javaClass?.simpleName}")
+            }
+            M0TestSupport.runOnMainSync {
+                recordBackEdit("start")
+                web.addOnLayoutChangeListener(backObserver)
+                backDecor.viewTreeObserver.addOnGlobalFocusChangeListener(backFocusObserver)
+            }
             try {
+                M0TestSupport.runOnMainSync { backEditPhase = "opening" }
                 click("address_bar")
                 rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
                 rule.awaitAddressControl("cancel_edit")
-                rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+                withTaggedSemantics("address_bar") { config ->
+                    assertTrue("Back starts in the focused address editor", config[SemanticsProperties.Focused])
+                }
+                rule.runOnIdle {
+                    backEditPhase = "dispatch-back"
+                    recordBackEdit("before-back")
+                    assertFalse("address editing kept the old web input focused", web.hasFocus())
+                    rule.activity.onBackPressedDispatcher.onBackPressed()
+                    recordBackEdit("after-back")
+                    assertFalse("Back restored the old web input connection", web.hasFocus())
+                    backEditPhase = "closing"
+                }
                 rule.waitUntil(10_000L) { keyboardHeight() == 0 }
                 rule.awaitAddressControl("tabs_button")
                 rule.runOnIdle {
+                    recordBackEdit("closed")
+                    assertFalse("Back returned native focus to the old web input", web.hasFocus())
                     assertTrue("Back from address editing resized the document: $backEditHeights", backEditHeights.isEmpty())
                 }
             } finally {
-                M0TestSupport.runOnMainSync { web.removeOnLayoutChangeListener(backObserver) }
+                val trace = M0TestSupport.runOnMainSyncReturn {
+                    recordBackEdit("finish")
+                    web.removeOnLayoutChangeListener(backObserver)
+                    backDecor.viewTreeObserver.removeOnGlobalFocusChangeListener(backFocusObserver)
+                    backEditTrace.toList()
+                }
+                File(reports, "address-back-edit-trace.txt").writeText(
+                    "animated=${ValueAnimator.areAnimatorsEnabled()}\ntrace=${org.json.JSONArray(trace)}\n")
             }
             // A subsequent real web-field tap must resize normally after ownership ends.
             rule.onRoot().performTouchInput { tap(Offset(root.width * .32f, webOrigin - root.top + root.width * .075f)) }
@@ -2277,6 +2317,9 @@ class SafariUiTest {
                 click("address_bar")
                 rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
                 click("cancel_edit")
+                M0TestSupport.runOnMainSync {
+                    assertFalse("Cancel restored the old web input connection", web.hasFocus())
+                }
                 M0TestSupport.evalJsBlocking(host, tabId, "window.scrollTo(0,innerHeight)")
                 rule.waitUntil(10_000L) {
                     keyboardHeight() == 0 && M0TestSupport.runOnMainSyncReturn { web.scrollY > 0 }
