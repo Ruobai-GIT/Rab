@@ -2113,6 +2113,65 @@ class SafariUiTest {
             assertEquals(windowHeight, webTop() + M0TestSupport.runOnMainSyncReturn { web.height })
             File(reports, "address-back-edit.txt").writeText(
                 "heightChanges=${backEditHeights.size}\nwebKeyboardResized=true\nrestored=$windowHeight\n")
+            // A web editor can reverse the address IME hide before it reaches zero.
+            // Request the real web input connection on the first shrinking IME frame.
+            // This tests the platform handoff without adding a production test bridge.
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                click("address_bar")
+                rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
+                rule.awaitAddressControl("cancel_edit")
+                val initialIme = keyboardHeight()
+                val heights = mutableListOf<Int>()
+                var reversed = false
+                val decor = rule.activity.window.decorView
+                val callback = object : android.view.WindowInsetsAnimation.Callback(
+                    android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                    override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<android.view.WindowInsetsAnimation>): WindowInsets {
+                        if (runningAnimations.any { (it.typeMask and WindowInsets.Type.ime()) != 0 }) {
+                            val height = insets.getInsets(WindowInsets.Type.ime()).bottom
+                            heights.add(height)
+                            if (!reversed && height in 1 until initialIme) {
+                                reversed = true
+                                web.post {
+                                    web.requestFocus()
+                                    rule.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                                        .showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                                }
+                            }
+                        }
+                        return insets
+                    }
+                }
+                M0TestSupport.runOnMainSync { decor.setWindowInsetsAnimationCallback(callback) }
+                try {
+                    click("cancel_edit")
+                    rule.awaitAddressControl("tabs_button")
+                    rule.waitUntil(15_000L) {
+                        rule.waitForIdle()
+                        M0TestSupport.runOnMainSyncReturn { reversed } && keyboardHeight() > 80 * density &&
+                            kotlin.math.abs(webTop() + M0TestSupport.runOnMainSyncReturn { web.height } -
+                                rule.onNodeWithTag("floating_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow.top) <= 2f
+                    }
+                    M0TestSupport.runOnMainSync {
+                        assertTrue("web IME did not reverse the address hide", reversed)
+                        assertTrue("keyboard reached zero before handoff: $heights", heights.isNotEmpty() && heights.all { it > 0 })
+                    }
+                    assertEquals(webOrigin, webTop())
+                    File(reports, "address-ime-reversal.txt").writeText(
+                        "animated=true\nreversed=true\nminHeight=${M0TestSupport.runOnMainSyncReturn { heights.min() }}\nwebKeyboardResized=true\n")
+                } finally {
+                    M0TestSupport.runOnMainSync {
+                        decor.setWindowInsetsAnimationCallback(null)
+                        web.clearFocus()
+                        web.windowInsetsController?.hide(WindowInsets.Type.ime())
+                    }
+                }
+                rule.waitUntil(10_000L) { keyboardHeight() == 0 }
+                rule.awaitAddressControl("tabs_button")
+                assertEquals(windowHeight, webTop() + M0TestSupport.runOnMainSyncReturn { web.height })
+            } else {
+                File(reports, "address-ime-reversal.txt").writeText("animated=false\n")
+            }
             // A dark compact pill over a bright page makes a stray opaque bottom band visible.
             M0TestSupport.evalJsBlocking(host, tabId, """
                 document.body.style='margin:0;height:350vh;color:#fff;font-family:sans-serif';

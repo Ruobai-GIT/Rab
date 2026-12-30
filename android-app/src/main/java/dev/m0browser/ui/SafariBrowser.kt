@@ -81,6 +81,7 @@ internal fun SafariBrowser(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowserContent(
     state: BrowserUiState,
@@ -128,8 +129,6 @@ private fun BrowserContent(
         if (tab == null) startupDraft else mutableStateOf(startupDraft.value.takeUnless { privateMode })
     }
     if (tab != null && startupDraft.value != null) SideEffect { startupDraft.value = null }
-    // Native focus can return to the WebView before an address IME finishes hiding.
-    // Retain ownership across tab/document changes until the actual keyboard closes.
     var addressKeyboardOwned by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val ime = LocalSoftwareKeyboardController.current
@@ -161,6 +160,7 @@ private fun BrowserContent(
     val reservedHeight = remember { mutableIntStateOf(0) }
     val controlsHeight = remember { mutableIntStateOf(0) }
     val imeInsets = WindowInsets.ime
+    val imeTargetInsets = WindowInsets.imeAnimationTarget
     val navigationInsets = WindowInsets.navigationBars
     val density = LocalDensity.current
     val keyboardOpen by remember(imeInsets, navigationInsets, density) { derivedStateOf {
@@ -168,10 +168,14 @@ private fun BrowserContent(
     } }
     var footerRaised by remember(page, tab?.navSeq) { mutableStateOf(false) }
     val chrome = updateTransition(draft != null, label = "browser controls")
-    // The address keyboard may outlive the editor transition. Only a focused document
-    // should resize or stop observing scroll while the system keyboard is visible.
-    LaunchedEffect(draft != null, chrome.currentState, keyboardOpen) {
-        if (draft == null && !chrome.currentState && !keyboardOpen) addressKeyboardOwned = false
+    val keyboardTargetOpen by remember(imeTargetInsets, navigationInsets, density) { derivedStateOf {
+        imeTargetInsets.getBottom(density) > navigationInsets.getBottom(density)
+    } }
+    // Ignore a closing address IME even if native focus has returned to the WebView.
+    // An incoming show request can hand ownership back before the hide reaches zero.
+    // A web IME keeps resizing smoothly through its own closing animation.
+    LaunchedEffect(draft != null, chrome.currentState, keyboardOpen, keyboardTargetOpen) {
+        if (draft == null && !chrome.currentState && (!keyboardOpen || keyboardTargetOpen)) addressKeyboardOwned = false
     }
     val webIme = !start && !restore && !addressKeyboardOwned && draft == null && !chrome.currentState && keyboardOpen &&
         page?.webView?.hasFocus() == true
