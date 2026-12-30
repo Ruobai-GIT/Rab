@@ -141,17 +141,29 @@ class RabWelcomeTest {
             File(reports, "welcome-" + name + ".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { image.recycle() }
     }
-    private fun wholeLabels(tag: String, checkAnnouncement: Boolean = true): List<Rect> {
+    private fun singleAnnouncement(tag: String): String {
+        val announced = if (tag == "welcome_action_text") {
+            // Material Button merges the current label into its own semantics.
+            action().fetchSemanticsNode()
+        } else {
+            rule.onAllNodesWithTag(tag).assertCountEquals(1)
+            node(tag).fetchSemanticsNode()
+        }
+        assertTrue("No readable text announced for $tag", announced.config.contains(SemanticsProperties.Text))
+        val text = announced.config[SemanticsProperties.Text]
+        assertEquals("Only one complete label may be announced for $tag", 1, text.size)
+        return text.single().text.also { assertTrue("Blank announcement for $tag", it.isNotBlank()) }
+    }
+    private fun wholeLabels(tag: String): List<Rect> {
         val labels = rule.onAllNodesWithTag(tag, useUnmergedTree = true)
         val parts = labels.fetchSemanticsNodes()
         assertEquals("Both complete labels must remain mounted for $tag", 2, parts.size)
         // The other label may still be drawn while fading, but only the current
         // label belongs to the merged accessibility tree.
-        if (checkAnnouncement && tag == "welcome_action_text") {
-            // Material Button merges the current label into its own semantics.
-            assertEquals("Only one action label may be announced", 1,
-                action().fetchSemanticsNode().config[SemanticsProperties.Text].size)
-        } else if (checkAnnouncement) rule.onAllNodesWithTag(tag).assertCountEquals(1)
+        val announcement = singleAnnouncement(tag)
+        assertTrue("Announcement must belong to a mounted $tag label", parts.any {
+            it.config[SemanticsProperties.Text].single().text == announcement
+        })
         return parts.mapIndexed { index, part ->
             val bounds = part.boundsInRoot
             assertTrue("Empty $tag label $index", part.size.width > 1 && part.size.height > 1)
@@ -217,12 +229,16 @@ class RabWelcomeTest {
         try {
             val hitArea = action().fetchSemanticsNode().boundsInRoot
             node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
+            checkWholeText()
+            checkActionTurn()
             rule.mainClock.advanceTimeBy(128)
             checkActionTurn()
             if (held) node("welcome_finish").assertTextEquals("开始浏览")
             else node("welcome_default").assertTextEquals("设为默认浏览器")
             shot("16-role-return-0000")
             node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
+            checkWholeText()
+            checkActionTurn()
             for (ms in 32..512 step 32) {
                 rule.mainClock.advanceTimeBy(32)
                 checkWholeText()
@@ -261,6 +277,17 @@ class RabWelcomeTest {
             } else null
             val clockStartedAtMs = rule.mainClock.currentTime
             node(tag).performSemanticsAction(SemanticsActions.OnClick)
+            if (stableAction != null) {
+                // Recomposition can precede the spring's first frame. The
+                // palette is still drawn when the role step is first requested.
+                checkWholeText()
+                checkActionTurn()
+                if (phase == "05-role") {
+                    node("welcome_title").assertTextEquals("选择主题色")
+                    node("welcome_subtitle").assertTextEquals("以后也可以在“更多”里更改。")
+                    action().assertTextEquals("继续")
+                }
+            }
             for (t in interval..duration step interval) {
                 rule.mainClock.advanceTimeBy(interval.toLong())
                 if (phase == "12-replay" && t == 800) {
@@ -391,20 +418,26 @@ class RabWelcomeTest {
             .fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].map { label -> label.text } }
         val hitArea = action().fetchSemanticsNode().boundsInRoot
         node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
+        checkWholeText()
+        checkActionTurn()
         rule.mainClock.advanceTimeBy(128)
         val before = titleLabels()
         assertTrue("Role text should be present during the outward turn",
             before.flatten().any { it == "用 Rab 打开链接" || it == "一切就绪" })
         node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
+        checkWholeText()
+        checkActionTurn()
         node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals("Two Back presses swapped visible text before the palette boundary", before, titleLabels())
+        checkWholeText()
+        checkActionTurn()
         shot("19-double-back-start")
         for (ms in 32..640 step 32) {
             rule.mainClock.advanceTimeBy(32)
-            // The target can cross two steps. Its label is announced only once
-            // the corresponding visual half is mounted past the palette boundary.
-            wholeLabels("welcome_title", checkAnnouncement = false)
-            wholeLabels("welcome_subtitle", checkAnnouncement = false)
+            // A mounted fallback remains readable while the target crosses
+            // the palette boundary. No frame may lose or duplicate its label.
+            checkWholeText()
+            checkActionTurn()
             assertEquals("Two Back presses moved the action hit area at $ms", hitArea,
                 action().fetchSemanticsNode().boundsInRoot)
         }

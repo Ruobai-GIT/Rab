@@ -277,10 +277,21 @@ private fun paletteAmount(position: Float) = (1f - abs(position - 1f)).coerceIn(
 private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifier,
     text: @Composable (Int) -> Unit) {
     val outer by remember(position) { derivedStateOf { if (position.value > 1f) 2 else 0 } }
+    val announceOuter by remember(position, step) {
+        derivedStateOf {
+            val amount = paletteAmount(position.value)
+            // Keep a visible fallback announced until the target outer label mounts.
+            when {
+                step == 1 -> false
+                step == outer && amount < 1f -> true
+                else -> amount < .5f
+            }
+        }
+    }
     Layout(modifier = modifier.fillMaxWidth(), content = {
-        Box(if (step != outer) Modifier.clearAndSetSemantics {} else Modifier,
+        Box(if (!announceOuter) Modifier.clearAndSetSemantics {} else Modifier,
             contentAlignment = Alignment.Center) { text(outer) }
-        Box(if (step != 1) Modifier.clearAndSetSemantics {} else Modifier,
+        Box(if (announceOuter) Modifier.clearAndSetSemantics {} else Modifier,
             contentAlignment = Alignment.Center) { text(1) }
     }) { slots, bounds ->
         val t = paletteAmount(position.value)
