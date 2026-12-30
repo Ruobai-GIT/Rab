@@ -100,7 +100,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
     val dark = colors.background.luminance() < .4f
     val accent = animateColorAsState(colors.primary, tween(320, easing = SafariMotion.settle), label = "welcome tint")
     val sky = if (dark) Color(0xFF101018) else Color(0xFFF9F9FF)
-    val backdropClock by remember { derivedStateOf { minOf(intro.value, RabIntro.DriftEnd) } }
+    val backdropClock by intro.asState().introWindow(0f, RabIntro.DriftEnd)
     fun back() { if (step > 0) step-- else finish() }
     BackHandler { if (!closing) back() }
     BoxWithConstraints(Modifier.fillMaxSize().blockWhen(closing)
@@ -252,20 +252,21 @@ private fun WelcomeNavigation(step: Int, back: () -> Unit, finish: () -> Unit,
 @Composable
 private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, depart: State<Float>,
     accent: State<Color>, modifier: Modifier = Modifier) {
+    val cameraClock by intro.introWindow(RabIntro.PullbackStart, RabIntro.SettleEnd)
     Box(modifier.size(hero).graphicsLayer {
         // Start on the visual centre. The camera pulls back before the text
         // comes into view. Continue and Back keep the same dial mounted.
-        val ms = intro.value
+        val ms = cameraClock
         val near = 1f - ease(ms, RabIntro.PullbackStart, RabIntro.PullbackEnd)
         val settle = ease(ms, RabIntro.SettleStart, RabIntro.SettlePeak) -
             ease(ms, RabIntro.SettlePeak, RabIntro.SettleEnd)
         translationY = size.height * .16f * near
-        scaleX = (1f + .054f * near + .008f * settle - .14f * ease(depart.value, 0f, .32f)) *
+        scaleX = (1f + RabIntro.PullbackZoom * near + .008f * settle - .14f * ease(depart.value, 0f, .32f)) *
             (1f - .06f * paletteAmount(position.value))
         scaleY = scaleX
     }, contentAlignment = Alignment.Center) {
         CompassDial(intro, position, accent)
-        RabFlight(intro, accent)
+        RabFlight(intro, accent, hero)
     }
 }
 
@@ -294,17 +295,19 @@ private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifie
         Box(if (announceOuter) Modifier.clearAndSetSemantics {} else Modifier,
             contentAlignment = Alignment.Center) { text(1) }
     }) { slots, bounds ->
-        val t = paletteAmount(position.value)
         val upper = slots[0].measure(bounds)
         val lower = slots[1].measure(bounds)
         val height = maxOf(upper.height, lower.height)
         val distance = 8.dp.toPx()
         layout(bounds.maxWidth, height) {
+            // A change in opacity or offset does not change either text layout.
             upper.placeWithLayer(0, (height - upper.height) / 2) {
+                val t = paletteAmount(position.value)
                 translationY = -distance * t
                 alpha = 1f - t
             }
             lower.placeWithLayer(0, (height - lower.height) / 2) {
+                val t = paletteAmount(position.value)
                 translationY = distance * (1f - t)
                 alpha = t
             }
@@ -317,9 +320,11 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
     intro: State<Float>, position: State<Float>, role: RabBrowserRole, scroll: ScrollState) {
     val colors = MaterialTheme.colorScheme
     val padding = if (compact) 5.dp else 12.dp
+    val titleClock by intro.introWindow(RabIntro.TitleStart, RabIntro.TitleEnd)
+    val subtitleClock by intro.introWindow(RabIntro.SubtitleStart, RabIntro.SubtitleEnd)
     Column(Modifier.fillMaxWidth().padding(vertical = padding), horizontalAlignment = Alignment.CenterHorizontally) {
         WelcomeTextBand(step, position, Modifier.graphicsLayer {
-            val t = ease(intro.value, RabIntro.TitleStart, RabIntro.TitleEnd)
+            val t = ease(titleClock, RabIntro.TitleStart, RabIntro.TitleEnd)
             alpha = t
             translationY = 15.dp.toPx() * (1f - t)
             scaleX = .965f + .035f * t
@@ -335,7 +340,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                 letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         }
         WelcomeTextBand(step, position, Modifier.padding(horizontal = 6.dp, vertical = padding).graphicsLayer {
-            val t = ease(intro.value, RabIntro.SubtitleStart, RabIntro.SubtitleEnd)
+            val t = ease(subtitleClock, RabIntro.SubtitleStart, RabIntro.SubtitleEnd)
             alpha = t
             translationY = 12.dp.toPx() * (1f - t)
         }) { page ->
@@ -404,12 +409,14 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
     depart: State<Float>, compact: Boolean, position: State<Float>, advance: () -> Unit, finish: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val available by remember(intro) { derivedStateOf { intro.value >= RabIntro.ActionsAvailable } }
+    val actionsClock by intro.introWindow(RabIntro.ActionsStart, RabIntro.ActionsEnd)
     val ready by remember(position, step) {
         derivedStateOf { abs(position.value - step.toFloat()) <= RabIntro.StepTolerance }
     }
     Column(Modifier.widthIn(max = 370.dp).fillMaxWidth().blockWhen(!available).graphicsLayer {
-        val t = ease(intro.value, RabIntro.ActionsStart, RabIntro.ActionsEnd)
-        alpha = ease(intro.value, RabIntro.ActionsStart, RabIntro.ActionsAvailable)
+        val ms = actionsClock
+        val t = ease(ms, RabIntro.ActionsStart, RabIntro.ActionsEnd)
+        alpha = ease(ms, RabIntro.ActionsStart, RabIntro.ActionsAvailable)
         translationY = (1f - t) * 22.dp.toPx() + ease(depart.value, 0f, .32f) * 12.dp.toPx()
     }, horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.padding(vertical = if (compact) 6.dp else 19.dp).size(48.dp, 6.dp)
@@ -470,8 +477,10 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
  * the north light belongs to the step indicator and travels with it. */
 @Composable
 private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State<Color>) {
+    val tiltClock by intro.introWindow(RabIntro.TiltStart, RabIntro.TiltEnd)
+    val dialClock by intro.introWindow(RabIntro.DialStart, RabIntro.PulseEnd)
     Box(Modifier.fillMaxSize().graphicsLayer {
-        val flat = RabIntro.tilt(intro.value)
+        val flat = RabIntro.tilt(tiltClock)
         rotationX = RabIntro.Pitch * flat
         rotationZ = RabIntro.Roll * flat + position.value * 24f
     }.drawWithCache {
@@ -493,7 +502,7 @@ private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State
             Offset(sin(a), cos(a))
         }
         onDrawBehind {
-            val ms = intro.value
+            val ms = dialClock
             val reveal = ease(ms, RabIntro.DialStart, RabIntro.DialEnd)
             if (reveal <= 0f) return@onDrawBehind
             val sweep = RabIntro.sweep(ms)

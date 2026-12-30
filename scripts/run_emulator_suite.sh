@@ -327,6 +327,70 @@ install_with_retry() {
   return 1
 }
 
+# Observe process and main-thread CPU ticks without polling during the animation.
+# Some images restrict shell access to /proc. Keep that separate from frame validity.
+welcome_cpu_snapshot() {
+  local pid="$1"
+  if ! adb_cmd shell "cat /proc/uptime /proc/$pid/stat /proc/$pid/task/$pid/stat" 2>/dev/null |
+      awk -v pid="$pid" '
+        NR == 1 {print "uptime_s=" $1}
+        NR == 2 && $1 == pid && NF >= 22 {print "start_ticks=" $22, "process_ticks=" ($14 + $15); proc=1}
+        NR == 3 && $1 == pid && NF >= 22 {print "main_ticks=" ($14 + $15); main=1}
+        END {exit !(proc && main)}'; then
+    echo 'cpu=unavailable'
+  fi
+}
+
+# MainActivity is singleTask. A second launcher intent alone reuses the finished
+# intro. NEW_TASK | CLEAR_TASK requests a fresh Activity without stopping the
+# process or completing onboarding. Only run on the disposable first install.
+observe_welcome_replay() {
+  local cold=test-results/welcome-framestats.txt out=test-results/welcome-replay
+  local pid old_root new_root old_start new_start reason=''
+  pid=$(awk '$5 == "pid" && $7 == "[dev.m0browser]" {print $6}' "$cold")
+  if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+    echo 'sample=invalid reason=cold_pid_missing' | tee "$out-check.txt"
+    return
+  fi
+  adb_cmd shell dumpsys gfxinfo dev.m0browser reset >/dev/null
+  welcome_cpu_snapshot "$pid" > "$out-cpu-before.txt"
+  adb_cmd shell am start -W -f 0x10008000 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+    -n dev.m0browser/.MainActivity | tee "$out-launch.txt"
+  grep -q '^Status: ok' "$out-launch.txt"
+  sleep 4
+  welcome_cpu_snapshot "$pid" > "$out-cpu-after.txt"
+  adb_cmd shell dumpsys gfxinfo dev.m0browser framestats > "$out-framestats.txt"
+  # Read accessibility only after both measurements. Leave no dump on the device.
+  adb_cmd shell 'xml=$(mktemp /data/local/tmp/rab-welcome.XXXXXX) || exit 1
+    trap "rm -f $xml" EXIT
+    uiautomator dump "$xml" >/dev/null && cat "$xml"' > "$out-ui.xml" || echo 'Welcome UI dump unavailable' >&2
+  old_root=$(awk '/MainActivity.*ViewRootImpl@.*visibility=0/ {print $1}' "$cold")
+  new_root=$(awk '/MainActivity.*ViewRootImpl@.*visibility=0/ {print $1}' "$out-framestats.txt")
+  old_start=$(awk '/^start_ticks=/ {print $1}' "$out-cpu-before.txt")
+  new_start=$(awk '/^start_ticks=/ {print $1}' "$out-cpu-after.txt")
+  if ! grep -Fq "Graphics info for pid $pid [dev.m0browser]" "$out-framestats.txt" ||
+     [[ -n "$old_start" && -n "$new_start" && "$old_start" != "$new_start" ]]; then
+    reason=process_changed
+  elif ! grep -q '^LaunchState: WARM' "$out-launch.txt" || ! grep -Eq '^TotalTime: [1-9][0-9]*' "$out-launch.txt"; then
+    reason=not_warm
+  elif [[ -z "$old_root" || -z "$new_root" || "$new_root" == *"$old_root"* ]]; then
+    reason=missing_fresh_window
+  elif ! grep -q 'IntendedVsync.*FrameCompleted' "$out-framestats.txt" ||
+       ! awk '/^[0-9]+,[0-9]+,/ {frames++} /^0,[0-9]+,/ {regular=1}
+              END {exit !(frames >= 2 && regular)}' "$out-framestats.txt"; then
+    reason=missing_frames
+  elif ! awk -v RS='>' '/<node[[:space:]]/ && /[[:space:]]text="欢迎使用 Rab"/ &&
+              /[[:space:]]package="dev[.]m0browser"/ {welcome=1}
+              END {exit !welcome}' "$out-ui.xml"; then
+    reason=welcome_unconfirmed
+  fi
+  if [[ -n "$reason" ]]; then
+    echo "sample=invalid reason=$reason" | tee "$out-check.txt"
+  else
+    echo "sample=valid pid=$pid" | tee "$out-check.txt"
+  fi
+}
+
 if [ -z "${APP_APK:-}" ]; then
   APP_APK=$(find "$ROOT_DIR/apks" -name 'android-app-release.apk' -type f | head -n 1)
 fi
@@ -387,6 +451,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full && -z "${UPGRADE_FROM_RU
   sleep 4
   adb_cmd shell dumpsys gfxinfo dev.m0browser framestats > test-results/welcome-framestats.txt
   grep -q 'IntendedVsync.*FrameCompleted' test-results/welcome-framestats.txt
+  observe_welcome_replay
 fi
 if [ -n "${UPGRADE_FROM_RUN_ID:-}" ]; then
   new_uid=$(package_uid)

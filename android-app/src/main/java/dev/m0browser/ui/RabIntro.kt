@@ -1,9 +1,22 @@
 package dev.m0browser.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+
+/** Keep the shared timeline in milliseconds. A layer reads this state at draw
+ * time and gets the final pose even when a frame skips the whole interval. */
+@Composable
+internal fun State<Float>.introWindow(start: Float, end: Float): State<Float> =
+    remember(this, start, end) {
+        derivedStateOf(structuralEqualityPolicy()) { value.coerceIn(start, end) }
+    }
 
 /** One clock, in animator-scaled milliseconds. Coordinates are fractions of
  * the dial, so the same path fits the compact and landscape layouts. */
@@ -57,6 +70,7 @@ internal object RabIntro {
     const val DriftEnd = 1280f
     const val PullbackStart = 128f
     const val PullbackEnd = 1152f
+    const val PullbackZoom = .054f
     const val SettleStart = 1104f
     const val SettlePeak = 1232f
     const val SettleEnd = 1472f

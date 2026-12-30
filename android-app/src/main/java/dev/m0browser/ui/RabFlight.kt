@@ -1,5 +1,6 @@
 package dev.m0browser.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -18,17 +19,24 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.m0browser.R
 import dev.m0browser.ui.RabIntro.ease
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val violet = Color(0xFF7743FF)
@@ -185,20 +193,44 @@ private class Wake {
 }
 
 @Composable
-internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
+private fun welcomeLogoPainter(hero: Dp): Painter {
+    // Match size() and fillMaxSize() rounding, then allow 10% headroom
+    // beyond the largest camera scale for tilt and texture filtering.
+    val tilePx = with(LocalDensity.current) { (hero.roundToPx() * RabIntro.Tile).roundToInt() }
+    val peakPx = tilePx * RabIntro.Crop * (1f + RabIntro.PullbackZoom)
+    if (peakPx * 1.10f > RabIntro.Artwork / 2f) return painterResource(R.drawable.rab_logo)
+
+    val resources = LocalContext.current.resources
+    return remember(resources) {
+        val options = BitmapFactory.Options().apply {
+            inScaled = false
+            inSampleSize = 2
+        }
+        BitmapFactory.decodeResource(resources, R.drawable.rab_logo, options)?.let { BitmapPainter(it.asImageBitmap()) }
+    } ?: painterResource(R.drawable.rab_logo)
+}
+
+@Composable
+internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>, hero: Dp) {
     val shape = RoundedCornerShape(27)
     val needle = remember { Needle() }
     val wake = remember { Wake() }
+    // Both canvases draw into the same parent layer. Keep that clock alive
+    // through the final transparent frame so the needle leaves no residue.
+    val flightClock = intro.introWindow(RabIntro.NeedleStart, RabIntro.NeedleEnd)
+    val glassClock = intro.introWindow(RabIntro.GlassStart, RabIntro.GlassEnd)
+    val socketClock = intro.introWindow(RabIntro.Dock, RabIntro.NeedleFade)
+    val shineClock = intro.introWindow(RabIntro.ShineStart, RabIntro.ShineEnd)
     // The ribbon slips behind the glass. Only the needle crosses its face.
     Canvas(Modifier.matchParentSize()) {
-        val ms = intro.value
-        if (ms < RabIntro.Dock) wake.draw(this, ms)
+        val ms = flightClock.value
+        if (ms > RabIntro.FlightStart && ms < RabIntro.Dock) wake.draw(this, ms)
     }
     // Keep the shadow inside the translucent render layer. Without this
     // margin Android crops it to a square until the first fully opaque frame.
     val margin = 34.dp
     Box(Modifier.fillMaxSize(RabIntro.Tile).glassLayer(outset = margin) {
-        val reveal = ease(intro.value, RabIntro.GlassStart, RabIntro.GlassEnd)
+        val reveal = ease(glassClock.value, RabIntro.GlassStart, RabIntro.GlassEnd)
         alpha = reveal
         rotationX = 27f * (1f - reveal)
         rotationZ = -9f * (1f - reveal)
@@ -207,7 +239,7 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
         translationY = (1f - reveal) * (size.height - 2 * margin.roundToPx()) * .12f
     }.shadow(14.dp, shape, clip = false, ambientColor = tint.value, spotColor = tint.value)
         .clip(shape).background(Color(0xFFF6F6FE)).testTag("welcome_logo")) {
-        Image(painterResource(R.drawable.rab_logo), null, Modifier.fillMaxSize().graphicsLayer {
+        Image(welcomeLogoPainter(hero), null, Modifier.fillMaxSize().graphicsLayer {
             scaleX = RabIntro.Crop
             scaleY = RabIntro.Crop
         }.drawWithCache {
@@ -226,7 +258,7 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
                 Offset(290f * f, 560f * f), Offset(325f * f, 770f * f))
             onDrawWithContent {
                 drawContent()
-                val cover = 1f - ease(intro.value, RabIntro.Dock, RabIntro.NeedleFade)
+                val cover = 1f - ease(socketClock.value, RabIntro.Dock, RabIntro.NeedleFade)
                 if (cover > 0f) drawPath(socket, seam, cover)
             }
         })
@@ -234,7 +266,7 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
             val shine = Brush.linearGradient(listOf(Color.White.copy(0f), Color.White, Color.White.copy(0f)),
                 Offset.Zero, Offset(size.width * .52f, size.height * .24f))
             onDrawBehind {
-                val t = ease(intro.value, RabIntro.ShineStart, RabIntro.ShineEnd)
+                val t = ease(shineClock.value, RabIntro.ShineStart, RabIntro.ShineEnd)
                 if (t > 0f && t < 1f) {
                     val dx = size.width * (2.3f * t - .8f)
                     withTransform({ translate(dx, 0f) }) {
@@ -245,7 +277,7 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
         }.border(1.dp, Color.White.copy(.76f), shape))
     }
     Canvas(Modifier.matchParentSize()) {
-        val ms = intro.value
-        if (ms < RabIntro.NeedleEnd) needle.draw(this, ms)
+        val ms = flightClock.value
+        if (ms > RabIntro.NeedleStart && ms < RabIntro.NeedleEnd) needle.draw(this, ms)
     }
 }
