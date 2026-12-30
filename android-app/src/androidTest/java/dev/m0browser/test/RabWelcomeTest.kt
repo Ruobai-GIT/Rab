@@ -474,25 +474,37 @@ class RabWelcomeTest {
             node("welcome_next").assertDoesNotExist()
             shot("18-intro-after-recreate")
             // Leave 64 ms on the unavailable side, allowing one frame at mount
-            // and one at restoration. Restarting from zero or snapping to the end
-            // fails one of the two threshold checks.
+            // and one at restoration, plus the blocked tap's committed frame.
+            // Restarting from zero or snapping to the end fails a threshold check.
             rule.mainClock.advanceTimeBy(RabIntro.ActionsAvailable.toLong() - 800L - 64L)
             node("welcome_next").assertDoesNotExist()
+            val readySampleAt = rule.mainClock.currentTime + 160L
             touchAt(restingAction.center)
+            // A paused clock needs a frame to commit the tap's state changes.
+            // waitForIdle does not advance the paused clock for recomposition.
+            rule.mainClock.advanceTimeByFrame()
             node("welcome_next").assertDoesNotExist()
             node("welcome_title").assertTextEquals("欢迎使用 Rab")
             node("accent_0").assertDoesNotExist()
+            node("welcome_default").assertDoesNotExist()
+            node("welcome_finish").assertDoesNotExist()
             shot("18-intro-before-ready")
-            rule.mainClock.advanceTimeBy(160)
+            rule.mainClock.advanceTimeBy(readySampleAt - rule.mainClock.currentTime)
             val next = node("welcome_next").assertIsDisplayed().assertIsEnabled().assertTextEquals("继续")
             val target = next.fetchSemanticsNode().boundsInRoot.center
             checkWholeText()
             shot("18-intro-ready")
             touchAt(target)
+            rule.mainClock.advanceTimeByFrame()
             node("welcome_next").assertIsNotEnabled()
+            node("welcome_title").assertTextEquals("选择主题色")
+            node("welcome_default").assertDoesNotExist()
+            node("welcome_finish").assertDoesNotExist()
             // A second real touch at the same location during the step change
             // must not turn the first accepted tap into a browser-role request.
             touchAt(target)
+            rule.mainClock.advanceTimeByFrame()
+            node("welcome_next").assertIsNotEnabled()
             node("welcome_title").assertTextEquals("选择主题色")
             node("welcome_default").assertDoesNotExist()
             node("welcome_finish").assertDoesNotExist()
