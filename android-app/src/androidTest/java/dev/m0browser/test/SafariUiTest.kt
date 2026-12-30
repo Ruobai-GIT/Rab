@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -47,6 +48,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -104,6 +106,29 @@ class SafariUiTest {
         if (tag == "cancel_edit") rule.awaitAddressControl(tag)
         rule.onNodeWithTag(tag).assertIsEnabled().performClick()
         rule.waitForIdle()
+    }
+
+    private fun <T> withTaggedSemantics(
+        tag: String,
+        useUnmergedTree: Boolean = false,
+        block: (SemanticsConfiguration) -> T,
+    ): T {
+        // Compose 1.7.6's single-node fetch prints lazy semantics on the test thread.
+        // Collect without reading config, then inspect and invoke actions on the UI thread.
+        val nodes = rule.onAllNodes(SemanticsMatcher("all semantics nodes") { true }, useUnmergedTree)
+            .fetchSemanticsNodes()
+        return rule.runOnIdle {
+            val matches = nodes.filter { it.config.getOrElse(SemanticsProperties.TestTag) { "" } == tag }
+            assertEquals("exactly one semantics node tagged $tag", 1, matches.size)
+            block(matches.single().config)
+        }
+    }
+
+    private fun assertAddressEditor(text: String) {
+        withTaggedSemantics("address_bar") { config ->
+            assertTrue("address editor must already be focused", config[SemanticsProperties.Focused])
+            assertEquals(text, config[SemanticsProperties.EditableText].text)
+        }
     }
 
     private fun prepareScrollableStartPage() {
@@ -938,8 +963,10 @@ class SafariUiTest {
             assertTrue("wide menu=$menu trigger=$trigger", menu.bottom < trigger.top && trigger.center.x in menu.left..menu.right)
             val actions = rule.onNodeWithTag("page_menu_scroll", useUnmergedTree = true)
             fun atEdge(end: Boolean) {
-                val range = actions.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-                rule.runOnIdle { assertEquals(if (end) range.maxValue() else 0f, range.value(), 1f) }
+                withTaggedSemantics("page_menu_scroll", useUnmergedTree = true) { config ->
+                    val range = config[SemanticsProperties.VerticalScrollAxisRange]
+                    assertEquals(if (end) range.maxValue() else 0f, range.value(), 1f)
+                }
             }
             atEdge(false)
             rule.onNodeWithTag("menu_library").assertIsDisplayed()
@@ -1098,25 +1125,34 @@ class SafariUiTest {
     @Test
     fun addressAcceptsTypingDuringTheOpeningTransition() {
         val input = "北岸 Safari 27"
-        val address = rule.onNodeWithTag("address_bar")
         rule.mainClock.autoAdvance = false
         try {
-            address.performSemanticsAction(SemanticsActions.OnClick)
+            withTaggedSemantics("address_bar") { config ->
+                assertTrue("address edit action must succeed", config[SemanticsActions.OnClick].action?.invoke() == true)
+            }
             rule.mainClock.advanceTimeBy(64)
             // Text injection can focus a field itself, so check focus before sending the first key.
-            address.assertIsFocused()
-            address.performTextInput(input)
+            withTaggedSemantics("address_bar") { config ->
+                assertTrue("address editor must already be focused", config[SemanticsProperties.Focused])
+                assertFalse("address editor must be enabled", config.contains(SemanticsProperties.Disabled))
+                assertTrue("address editor must support focus", config.contains(SemanticsActions.RequestFocus))
+                assertTrue("address editor must be editable", config[SemanticsProperties.IsEditable])
+                assertTrue("address editor must support setting text", config.contains(SemanticsActions.SetText))
+                // This is performTextInput's insertion action, without its off-thread node dump.
+                assertTrue("address editor must accept text",
+                    config[SemanticsActions.InsertTextAtCursor].action?.invoke(AnnotatedString(input)) == true)
+            }
             rule.mainClock.advanceTimeBy(32)
-            address.assertIsFocused().assertTextEquals(input)
+            assertAddressEditor(input)
         } finally { rule.mainClock.autoAdvance = true }
         rule.waitForIdle()
-        address.assertIsFocused().assertTextEquals(input)
+        assertAddressEditor(input)
         rule.onNodeWithTag("address_clear").assertIsEnabled()
         rule.onNodeWithTag("address_go").assertIsEnabled()
         rule.onNodeWithTag("start_search_hint", useUnmergedTree = true).assertDoesNotExist()
         rule.awaitAddressControl("address_clear")
         click("address_clear")
-        address.assertIsFocused()
+        assertAddressEditor("")
         rule.onNodeWithTag("start_search_hint", useUnmergedTree = true).assertIsDisplayed()
         click("cancel_edit")
         rule.onNodeWithTag("voice_search").assertIsDisplayed()
