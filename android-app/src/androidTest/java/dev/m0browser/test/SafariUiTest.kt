@@ -2075,6 +2075,44 @@ class SafariUiTest {
             assertEquals(windowHeight, webTop() + M0TestSupport.runOnMainSyncReturn { web.height })
             File(reports, "web-keyboard.txt").writeText(
                 "top=$webOrigin\nbottom=$webBottom\nbarTop=$barTop\nkeyboard=$webKeyboard\nrestored=$windowHeight\n")
+            // Back must retain address-keyboard ownership through the final IME frame,
+            // even though native focus can return to the previously edited web field.
+            val backEditHeights = mutableListOf<Int>()
+            val backObserver = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                if (bottom - top != oldBottom - oldTop) backEditHeights.add(bottom - top)
+            }
+            M0TestSupport.runOnMainSync { web.addOnLayoutChangeListener(backObserver) }
+            try {
+                click("address_bar")
+                rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
+                rule.awaitAddressControl("cancel_edit")
+                rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+                rule.waitUntil(10_000L) { keyboardHeight() == 0 }
+                rule.awaitAddressControl("tabs_button")
+                rule.runOnIdle {
+                    assertTrue("Back from address editing resized the document: $backEditHeights", backEditHeights.isEmpty())
+                }
+            } finally {
+                M0TestSupport.runOnMainSync { web.removeOnLayoutChangeListener(backObserver) }
+            }
+            // A subsequent real web-field tap must resize normally after ownership ends.
+            rule.onRoot().performTouchInput { tap(Offset(root.width * .32f, webOrigin - root.top + root.width * .075f)) }
+            rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
+            rule.awaitAddressControl("tabs_button")
+            val returnedWebBottom = webTop() + M0TestSupport.runOnMainSyncReturn { web.height }
+            val returnedBarTop = rule.onNodeWithTag("floating_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow.top
+            assertEquals(webOrigin, webTop())
+            assertEquals(returnedBarTop, returnedWebBottom.toFloat(), 2f)
+            assertTrue(returnedWebBottom < windowHeight - keyboardHeight())
+            M0TestSupport.runOnMainSync {
+                web.clearFocus()
+                web.windowInsetsController?.hide(WindowInsets.Type.ime())
+            }
+            rule.waitUntil(10_000L) { keyboardHeight() == 0 }
+            rule.awaitAddressControl("tabs_button")
+            assertEquals(windowHeight, webTop() + M0TestSupport.runOnMainSyncReturn { web.height })
+            File(reports, "address-back-edit.txt").writeText(
+                "heightChanges=${backEditHeights.size}\nwebKeyboardResized=true\nrestored=$windowHeight\n")
             // A dark compact pill over a bright page makes a stray opaque bottom band visible.
             M0TestSupport.evalJsBlocking(host, tabId, """
                 document.body.style='margin:0;height:350vh;color:#fff;font-family:sans-serif';

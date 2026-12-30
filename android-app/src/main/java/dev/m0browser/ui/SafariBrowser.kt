@@ -128,6 +128,9 @@ private fun BrowserContent(
         if (tab == null) startupDraft else mutableStateOf(startupDraft.value.takeUnless { privateMode })
     }
     if (tab != null && startupDraft.value != null) SideEffect { startupDraft.value = null }
+    // Native focus can return to the WebView before an address IME finishes hiding.
+    // Retain ownership across tab/document changes until the actual keyboard closes.
+    var addressKeyboardOwned by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val ime = LocalSoftwareKeyboardController.current
     fun endEdit() {
@@ -167,7 +170,10 @@ private fun BrowserContent(
     val chrome = updateTransition(draft != null, label = "browser controls")
     // The address keyboard may outlive the editor transition. Only a focused document
     // should resize or stop observing scroll while the system keyboard is visible.
-    val webIme = !start && !restore && draft == null && !chrome.currentState && keyboardOpen &&
+    LaunchedEffect(draft != null, chrome.currentState, keyboardOpen) {
+        if (draft == null && !chrome.currentState && !keyboardOpen) addressKeyboardOwned = false
+    }
+    val webIme = !start && !restore && !addressKeyboardOwned && draft == null && !chrome.currentState && keyboardOpen &&
         page?.webView?.hasFocus() == true
     val collapse = rememberBarCollapse(page?.webView, url, !start && !restore && !wide, active || draft != null || webIme || pageMenuOpen)
     val edit = chrome.animateFloat(transitionSpec = {
@@ -311,6 +317,7 @@ private fun BrowserContent(
                                 },
                                 onEdit = {
                                     model.beginAddressEdit()
+                                    addressKeyboardOwned = true
                                     draft = TextFieldValue(url, TextRange(0, url.length))
                                 },
                                 onVoice = { text ->
@@ -319,6 +326,7 @@ private fun BrowserContent(
                                     if (target != null && tab != null && target.tabId == tab.tabId && target.mode == 0u &&
                                         target.navSeq == tab.navSeq && target.confirmedUrl.isEmpty() && !target.loading &&
                                         !current.showTabsPanel && current.panel == null && draft == null) {
+                                        addressKeyboardOwned = true
                                         draft = TextFieldValue(text, TextRange(text.length))
                                     }
                                 },
