@@ -327,6 +327,28 @@ install_with_retry() {
   return 1
 }
 
+# A cold Pixel image can leave the launcher's own boot ANR on top of every Activity.
+# Only recover this exact system window on the disposable runner. Keep browser ANRs visible.
+check_launcher_focus() {
+  [[ "${GITHUB_ACTIONS:-}" == true ]] || return 0
+  local focus attempt
+  focus=$(adb_cmd shell dumpsys window displays | grep 'mCurrentFocus=' | tr -d '\r' || true)
+  printf '%s: %s\n' "$1" "$focus" >> test-results/window-focus.txt
+  if [[ "$focus" == *'Application Not Responding: com.google.android.apps.nexuslauncher}'* &&
+        "$(adb_cmd shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]; then
+    echo 'Recovering Pixel Launcher boot ANR before instrumentation' | tee -a test-results/window-focus.txt
+    adb_cmd shell am force-stop com.google.android.apps.nexuslauncher
+    for attempt in 1 2 3 4 5; do
+      sleep 1
+      focus=$(adb_cmd shell dumpsys window displays | grep 'mCurrentFocus=' | tr -d '\r' || true)
+      printf 'after recovery: %s\n' "$focus" >> test-results/window-focus.txt
+      [[ "$focus" != *'Application Not Responding: com.google.android.apps.nexuslauncher}'* ]] && return 0
+    done
+    echo 'Pixel Launcher ANR is still covering the emulator' >&2
+    return 1
+  fi
+}
+
 # Observe process and main-thread CPU ticks without polling during the animation.
 # Some images restrict shell access to /proc. Keep that separate from frame validity.
 welcome_cpu_snapshot() {
@@ -445,12 +467,15 @@ if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full && -z "${UPGRADE_FROM_RU
       "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ && "$(tr -d '\r' < test-results/sdk.txt)" == 35 &&
       "$(adb_cmd shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]] &&
       grep -Eq '^animator_duration_scale=(null|1([.]0+)?)$' test-results/animation-scales.txt; then
+  # A launcher boot dialog can hide both samples before the first test class.
+  check_launcher_focus welcome-cold
   adb_cmd shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
     -n dev.m0browser/.MainActivity | tee test-results/welcome-launch.txt
   grep -q '^Status: ok' test-results/welcome-launch.txt
   sleep 4
   adb_cmd shell dumpsys gfxinfo dev.m0browser framestats > test-results/welcome-framestats.txt
   grep -q 'IntendedVsync.*FrameCompleted' test-results/welcome-framestats.txt
+  check_launcher_focus welcome-replay
   observe_welcome_replay
 fi
 if [ -n "${UPGRADE_FROM_RUN_ID:-}" ]; then
@@ -489,28 +514,6 @@ save_failure_context() {
   run_with_timeout 15 "$ADB_BIN" shell dumpsys window displays > "$dest-windows.txt" 2>&1 || true
   run_with_timeout 15 "$ADB_BIN" shell dumpsys activity exit-info dev.m0browser > "$dest-exit.txt" 2>&1 || true
   run_with_timeout 15 "$ADB_BIN" shell dumpsys meminfo > "$dest-memory.txt" 2>&1 || true
-}
-
-# A cold Pixel image can leave the launcher's own boot ANR on top of every Activity.
-# Only recover this exact system window on the disposable runner. Keep browser ANRs visible.
-check_launcher_focus() {
-  [[ "${GITHUB_ACTIONS:-}" == true ]] || return 0
-  local focus attempt
-  focus=$(adb_cmd shell dumpsys window displays | grep 'mCurrentFocus=' | tr -d '\r' || true)
-  printf '%s: %s\n' "$1" "$focus" >> test-results/window-focus.txt
-  if [[ "$focus" == *'Application Not Responding: com.google.android.apps.nexuslauncher}'* &&
-        "$(adb_cmd shell getprop ro.boot.qemu | tr -d '\r')" == 1 ]]; then
-    echo 'Recovering Pixel Launcher boot ANR before instrumentation' | tee -a test-results/window-focus.txt
-    adb_cmd shell am force-stop com.google.android.apps.nexuslauncher
-    for attempt in 1 2 3 4 5; do
-      sleep 1
-      focus=$(adb_cmd shell dumpsys window displays | grep 'mCurrentFocus=' | tr -d '\r' || true)
-      printf 'after recovery: %s\n' "$focus" >> test-results/window-focus.txt
-      [[ "$focus" != *'Application Not Responding: com.google.android.apps.nexuslauncher}'* ]] && return 0
-    done
-    echo 'Pixel Launcher ANR is still covering the emulator' >&2
-    return 1
-  fi
 }
 
 run_class() {

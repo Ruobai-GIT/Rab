@@ -25,6 +25,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
 import dev.m0browser.ui.RabIntro
+import dev.m0browser.ui.welcomeTextAlpha
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -193,6 +194,40 @@ class RabWelcomeTest {
             wholeLabels(tag)
         }
     }
+    private fun checkTextHandoff() {
+        // Sample the actual layer curves independently of emulator speed. A
+        // conventional crossfade leaves two half-opaque strings at the midpoint.
+        var previousOuter = 1f
+        var previousPalette = 0f
+        for (i in 0..100) {
+            val fraction = i / 100f
+            val outer = welcomeTextAlpha(fraction, false)
+            val palette = welcomeTextAlpha(fraction, true)
+            val sample = "fraction=$fraction outer=$outer palette=$palette"
+            assertTrue("Reversed label opacity $sample", outer in 0f..previousOuter && palette in previousPalette..1f)
+            assertTrue("Overlapping text $sample", minOf(outer, palette) <= .08f)
+            assertTrue("Both labels disappeared $sample", maxOf(outer, palette) >= .05f)
+            assertEquals("Asymmetric return $sample", outer, welcomeTextAlpha(1f - fraction, true), .0001f)
+            if (i == 0) assertTrue("Incorrect outer stop $sample", outer == 1f && palette == 0f)
+            if (i == 100) assertTrue("Incorrect palette stop $sample", outer == 0f && palette == 1f)
+            previousOuter = outer
+            previousPalette = palette
+        }
+    }
+    private fun checkStepAnnouncement(sample: String) {
+        val title = singleAnnouncement("welcome_title")
+        val expected = when (title) {
+            "欢迎使用 Rab", "选择主题色" -> "继续"
+            "用 Rab 打开链接" -> when (val subtitle = singleAnnouncement("welcome_subtitle")) {
+                "请在系统设置的默认应用中选择 Rab，\n也可以稍后再设置。" -> "开始浏览"
+                "设为默认后，其他应用中的网页链接\n会在 Rab 中打开。" -> "设为默认浏览器"
+                else -> error("Unexpected browser-role instructions at $sample: $subtitle")
+            }
+            "一切就绪" -> "开始浏览"
+            else -> error("Unexpected heading at $sample: $title")
+        }
+        assertEquals("Action for $title at $sample", expected, singleAnnouncement("welcome_action_text"))
+    }
     private fun action(): SemanticsNodeInteraction {
         val tag = listOf("welcome_next", "welcome_default", "welcome_finish").single {
             rule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty()
@@ -233,6 +268,7 @@ class RabWelcomeTest {
             checkActionTurn()
             rule.mainClock.advanceTimeBy(128)
             checkActionTurn()
+            checkStepAnnouncement("role before return")
             if (held) node("welcome_finish").assertTextEquals("开始浏览")
             else node("welcome_default").assertTextEquals("设为默认浏览器")
             shot("16-role-return-0000")
@@ -243,6 +279,7 @@ class RabWelcomeTest {
                 rule.mainClock.advanceTimeBy(32)
                 checkWholeText()
                 checkActionTurn()
+                checkStepAnnouncement("role return $ms")
                 assertEquals("Back moved the action hit area at $ms", hitArea, action().fetchSemanticsNode().boundsInRoot)
                 if (ms == 96) {
                     node("welcome_next").assertTextEquals("继续")
@@ -306,6 +343,7 @@ class RabWelcomeTest {
                         action().fetchSemanticsNode().boundsInRoot)
                     checkWholeText()
                     if (phase == "05-role") checkActionTurn()
+                    checkStepAnnouncement("$phase $t")
                 }
                 if (replayFrames != null) {
                     val clockElapsedMs = rule.mainClock.currentTime - clockStartedAtMs
@@ -354,6 +392,7 @@ class RabWelcomeTest {
             rule.mainClock.advanceTimeBy(160)
             val turning = logoWidth()
             assertTrue("Dial should be between stops", turning < atRest && turning > atRest * .94f)
+            checkStepAnnouncement("palette before return")
             shot("15-return-0000")
             // A second tap during travel must not jump to the browser role.
             node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
@@ -362,6 +401,7 @@ class RabWelcomeTest {
             for (ms in 32..512 step 32) {
                 rule.mainClock.advanceTimeBy(32)
                 checkWholeText()
+                checkStepAnnouncement("palette return $ms")
                 assertEquals("Back moved the action hit area at $ms", hitArea, action().fetchSemanticsNode().boundsInRoot)
                 val width = logoWidth()
                 // The first sample includes the tap and braking from the
@@ -547,6 +587,7 @@ class RabWelcomeTest {
 
     @Test fun firstRunThemeRoleSkipAndMenuReplay() {
         ready()
+        checkTextHandoff()
         val manager = requireNotNull(app.getSystemService(RoleManager::class.java))
         val held = manager.isRoleHeld(RoleManager.ROLE_BROWSER)
         val original = rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId }

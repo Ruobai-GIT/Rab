@@ -272,8 +272,17 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
 
 private fun paletteAmount(position: Float) = (1f - abs(position - 1f)).coerceIn(0f, 1f)
 
-/** Reserve both labels' complete height. A short, reversible crossfade keeps
- * the lettering intact while the palette expands below it. */
+/** Reflect the same smoothstep for both labels. Only the faint ends overlap
+ * (6.7% each at the midpoint), so there is no blank frame or double headline. */
+@Suppress("NOTHING_TO_INLINE") // The release instrumentation APK also evaluates this curve after R8.
+internal inline fun welcomeTextAlpha(paletteFraction: Float, paletteLabel: Boolean): Float {
+    val fraction = if (paletteLabel) paletteFraction else 1f - paletteFraction
+    val t = ((fraction - .44f) / (.82f - .44f)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/** Reserve the taller label's full height. Driving both layers from the
+ * current palette fraction makes a mid-turn Back retrace the same handoff. */
 @Composable
 private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifier,
     text: @Composable (Int) -> Unit) {
@@ -298,18 +307,18 @@ private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifie
         val upper = slots[0].measure(bounds)
         val lower = slots[1].measure(bounds)
         val height = maxOf(upper.height, lower.height)
-        val distance = 8.dp.toPx()
+        val distance = 6.dp.toPx()
         layout(bounds.maxWidth, height) {
             // A change in opacity or offset does not change either text layout.
             upper.placeWithLayer(0, (height - upper.height) / 2) {
-                val t = paletteAmount(position.value)
-                translationY = -distance * t
-                alpha = 1f - t
+                val opacity = welcomeTextAlpha(paletteAmount(position.value), paletteLabel = false)
+                translationY = -distance * (1f - opacity)
+                alpha = opacity
             }
             lower.placeWithLayer(0, (height - lower.height) / 2) {
-                val t = paletteAmount(position.value)
-                translationY = distance * (1f - t)
-                alpha = t
+                val opacity = welcomeTextAlpha(paletteAmount(position.value), paletteLabel = true)
+                translationY = distance * (1f - opacity)
+                alpha = opacity
             }
         }
     }
