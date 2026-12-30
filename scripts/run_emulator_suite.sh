@@ -115,11 +115,54 @@ configure_art_metrics() {
     original=$(adb_cmd shell getprop "$prop" | tr -d '\r')
   fi
   printf 'property=%s\nbefore=%s\nsource_before=%s\n' "$prop" "$original" "$source" > test-results/art-metrics.txt
+  # DeviceConfig can become readable before its native property is published.
+  # Observe a stable default before changing it, so restoration has one baseline.
+  if [[ "$source" == 2 && -z "$original" ]]; then
+    local attempt stable=0
+    for attempt in {1..20}; do
+      source=$(art_config get runtime_native metrics.reporting-mods) || return 1
+      original=$(adb_cmd shell getprop "$prop" | tr -d '\r') || return 1
+      override=$(art_config get device_config_overrides runtime_native:metrics.reporting-mods) || return 1
+      printf 'baseline_attempt=%s property=%s source=%s override=%s\n' \
+        "$attempt" "$original" "$source" "$override" >> test-results/art-metrics.txt
+      if [[ "$override" != null ]]; then
+        echo 'skipped=existing_override' >> test-results/art-metrics.txt
+        return 0
+      fi
+      if [[ "$source" != 2 || ( -n "$original" && "$original" != 2 ) ]]; then
+        echo 'skipped=baseline_changed' >> test-results/art-metrics.txt
+        return 0
+      fi
+      if [[ "$original" == 2 ]]; then
+        stable=$((stable + 1))
+        [[ "$stable" -ge 2 ]] && break
+      else
+        stable=0
+      fi
+      sleep 0.25
+    done
+    if [[ "$stable" -lt 2 ]]; then
+      echo 'ART default metrics configuration did not reach a stable native property' \
+        | tee -a test-results/art-metrics.txt >&2
+      return 1
+    fi
+    echo 'baseline=stable_default' >> test-results/art-metrics.txt
+    printf 'baseline_property=%s\nbaseline_source=%s\n' "$original" "$source" >> test-results/art-metrics.txt
+  fi
   # Leave non-default rates and existing local overrides alone.
-  [[ -z "$original" || "$original" == 2 ]] || return 0
-  [[ "$source" == null || ( "$source" == 2 && "$original" == 2 ) ]] || return 0
+  if [[ -n "$original" && "$original" != 2 ]]; then
+    echo 'skipped=non_default_property' >> test-results/art-metrics.txt
+    return 0
+  fi
+  if [[ "$source" != null && ( "$source" != 2 || "$original" != 2 ) ]]; then
+    echo 'skipped=non_default_source' >> test-results/art-metrics.txt
+    return 0
+  fi
   override=$(art_config get device_config_overrides runtime_native:metrics.reporting-mods)
-  [[ "$override" == null ]] || return 0
+  if [[ "$override" != null ]]; then
+    echo 'skipped=existing_override' >> test-results/art-metrics.txt
+    return 0
+  fi
   sync=$(art_config get_sync_disabled_for_tests)
   printf 'sync_before=%s\n' "$sync" >> test-results/art-metrics.txt
   case "$sync" in
@@ -487,10 +530,15 @@ run_t04_kill_test() {
 }
 
 # Exercise the real first-run UI before any browser controls are used.
+welcome_failures_before=$FAILURES_COUNT
 if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
   run_class "RabWelcomeTest" -e captureMotion true
 else
   run_class "RabWelcomeTest"
+fi
+if [[ "$FAILURES_COUNT" != "$welcome_failures_before" ]]; then
+  echo "First-run UI checks failed. See uploaded instrumentation logs"
+  exit 1
 fi
 
 if [ "$SUITE" = camera ]; then

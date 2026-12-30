@@ -319,7 +319,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                 1 -> "选择主题色"
                 else -> if (role.isDefault) "一切就绪" else "用 Rab 打开链接"
             }
-            Text(title, Modifier.testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
+            Text(title, Modifier.fillMaxWidth().testTag("welcome_title").semantics { heading(); liveRegion = LiveRegionMode.Polite },
                 color = colors.onBackground, fontSize = if (compact) 26.sp else 32.sp, lineHeight = if (compact) 32.sp else 40.sp,
                 letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         }
@@ -337,7 +337,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                     else -> "设为默认后，其他应用中的网页链接\n会在 Rab 中打开。"
                 }
             }
-            Text(subtitle, Modifier.testTag("welcome_subtitle"), color = colors.onSurfaceVariant,
+            Text(subtitle, Modifier.fillMaxWidth().testTag("welcome_subtitle"), color = colors.onSurfaceVariant,
                 fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
         }
         val shown by remember(position) { derivedStateOf { paletteAmount(position.value) > 0f } }
@@ -439,7 +439,7 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
                     canAsk -> "设为默认浏览器"
                     else -> "开始浏览"
                 }
-                Text(label, Modifier.testTag("welcome_action_text"), fontSize = 17.sp,
+                Text(label, Modifier.fillMaxWidth().testTag("welcome_action_text"), fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             }
         }

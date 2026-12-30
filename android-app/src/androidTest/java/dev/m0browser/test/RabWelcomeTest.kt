@@ -25,6 +25,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
 import dev.m0browser.ui.RabIntro
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -244,11 +246,20 @@ class RabWelcomeTest {
     }
     private fun sample(tag: String, phase: String, duration: Int, interval: Int = 32) {
         if (!ValueAnimator.areAnimatorsEnabled()) return touchTap(tag)
+        val replayManifest = if (capture && phase == "12-replay") {
+            File(reports, "welcome-12-replay-manifest.json").also {
+                check(!it.exists() || it.delete()) { "Unable to remove an earlier replay manifest" }
+            }
+        } else null
+        val replayFrames = if (replayManifest != null) JSONArray() else null
+        var firstMountedSampleMs: Int? = null
+        var firstMountedClockElapsedMs: Long? = null
         rule.mainClock.autoAdvance = false
         try {
             val stableAction = if (phase == "02-palette" || phase == "05-role") {
                 action().fetchSemanticsNode().boundsInRoot
             } else null
+            val clockStartedAtMs = rule.mainClock.currentTime
             node(tag).performSemanticsAction(SemanticsActions.OnClick)
             for (t in interval..duration step interval) {
                 rule.mainClock.advanceTimeBy(interval.toLong())
@@ -269,7 +280,37 @@ class RabWelcomeTest {
                     checkWholeText()
                     if (phase == "05-role") checkActionTurn()
                 }
+                if (replayFrames != null) {
+                    val clockElapsedMs = rule.mainClock.currentTime - clockStartedAtMs
+                    val mounted = rule.onAllNodesWithTag("welcome").fetchSemanticsNodes().isNotEmpty()
+                    val nextNodes = rule.onAllNodesWithTag("welcome_next").fetchSemanticsNodes()
+                    val next = nextNodes.firstOrNull()
+                    if (mounted && firstMountedSampleMs == null) {
+                        firstMountedSampleMs = t
+                        firstMountedClockElapsedMs = clockElapsedMs
+                    }
+                    val bounds = next?.boundsInRoot
+                    replayFrames.put(JSONObject().put("sampleMs", t).put("clockElapsedMs", clockElapsedMs)
+                        .put("welcomeMounted", mounted).put("nextPresent", nextNodes.isNotEmpty())
+                        .put("nextCount", nextNodes.size)
+                        .put("nextEnabled", next?.let { !it.config.contains(SemanticsProperties.Disabled) } ?: JSONObject.NULL)
+                        .put("nextBounds", bounds?.let {
+                            JSONObject().put("left", it.left).put("top", it.top).put("right", it.right).put("bottom", it.bottom)
+                        } ?: JSONObject.NULL))
+                }
                 shot(phase + "-" + t.toString().padStart(4, '0'))
+            }
+            if (replayManifest != null && replayFrames != null) {
+                // The first observed mount is sampled every 16 ms. It is an
+                // approximate mount baseline, not the private intro clock.
+                replayManifest.writeText(JSONObject().put("format", 1).put("phase", phase)
+                    .put("complete", true).put("sampleIntervalMs", interval).put("durationMs", duration)
+                    .put("clockStartedAtMs", clockStartedAtMs)
+                    .put("mountObservationResolutionMs", interval)
+                    .put("mountObservation", "First sampled welcome presence, not the exact intro clock")
+                    .put("firstMountedSampleMs", firstMountedSampleMs ?: JSONObject.NULL)
+                    .put("firstMountedClockElapsedMs", firstMountedClockElapsedMs ?: JSONObject.NULL)
+                    .put("frames", replayFrames).toString(2) + "\n")
             }
         } finally { rule.mainClock.autoAdvance = true }
         rule.waitForIdle()
