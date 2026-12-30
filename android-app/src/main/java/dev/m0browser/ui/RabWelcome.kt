@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,11 +29,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy as TextCompositing
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,20 +64,30 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private val IntroSaver = Saver<Animatable<Float, AnimationVector1D>, Float>(
+    save = { it.value },
+    restore = {
+        Animatable(if (ValueAnimator.areAnimatorsEnabled()) it.coerceIn(0f, RabIntro.Duration.toFloat())
+            else RabIntro.Duration.toFloat())
+    },
+)
+
 /** This layer remains mounted across all three steps. The dial, the pools of
  * light and the page indicator follow the same motion, including reversals. */
 @Composable
 internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, customize: () -> Unit,
     depart: State<Float>, closing: Boolean, finish: () -> Unit) {
     var step by rememberSaveable { mutableIntStateOf(0) }
-    var arrived by rememberSaveable { mutableStateOf(false) }
-    val intro = remember {
-        Animatable(if (arrived || !ValueAnimator.areAnimatorsEnabled()) RabIntro.Duration.toFloat() else 0f)
+    val intro = rememberSaveable(saver = IntroSaver) {
+        Animatable(if (ValueAnimator.areAnimatorsEnabled()) 0f else RabIntro.Duration.toFloat())
     }
-    LaunchedEffect(Unit) {
-        arrived = true
-        if (intro.value < RabIntro.Duration) {
-            intro.animateTo(RabIntro.Duration.toFloat(), tween(RabIntro.Duration, easing = LinearEasing))
+    LaunchedEffect(intro) {
+        val end = RabIntro.Duration.toFloat()
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            intro.snapTo(end)
+        } else if (intro.value < end) {
+            val remaining = (end - intro.value).roundToInt().coerceAtLeast(1)
+            intro.animateTo(end, tween(remaining, easing = LinearEasing))
         }
     }
     val dial = remember { mutableStateOf<Offset?>(null) }
@@ -91,7 +100,7 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
     val dark = colors.background.luminance() < .4f
     val accent = animateColorAsState(colors.primary, tween(320, easing = SafariMotion.settle), label = "welcome tint")
     val sky = if (dark) Color(0xFF101018) else Color(0xFFF9F9FF)
-    val backdropClock by remember { derivedStateOf { minOf(intro.value, 1510f) } }
+    val backdropClock by remember { derivedStateOf { minOf(intro.value, RabIntro.DriftEnd) } }
     fun back() { if (step > 0) step-- else finish() }
     BackHandler { if (!closing) back() }
     BoxWithConstraints(Modifier.fillMaxSize().blockWhen(closing)
@@ -122,13 +131,13 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
             val blue = light(Color(0xFF75CEFF))
             onDrawBehind {
                 val ms = backdropClock
-                val t = ease(ms, 0f, 920f)
+                val t = ease(ms, 0f, RabIntro.SkyEnd)
                 val journey = position.value / 2f
                 if (t <= 0f) {
                     drawRect(colors.background)
                     return@onDrawBehind
                 }
-                val drift = 1f - ease(ms, 120f, 1510f)
+                val drift = 1f - ease(ms, RabIntro.DriftStart, RabIntro.DriftEnd)
                 lights.record(size = padded) {
                     drawRect(lerp(colors.background, sky, t))
                     fun pool(x: Float, y: Float, brush: Brush, opacity: Float) {
@@ -247,11 +256,12 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
         // Start on the visual centre. The camera pulls back before the text
         // comes into view. Continue and Back keep the same dial mounted.
         val ms = intro.value
-        val near = 1f - ease(ms, 150f, 1360f)
-        val settle = ease(ms, 1300f, 1450f) - ease(ms, 1450f, 1740f)
+        val near = 1f - ease(ms, RabIntro.PullbackStart, RabIntro.PullbackEnd)
+        val settle = ease(ms, RabIntro.SettleStart, RabIntro.SettlePeak) -
+            ease(ms, RabIntro.SettlePeak, RabIntro.SettleEnd)
         translationY = size.height * .16f * near
-        scaleX = (1f + .074f * near + .014f * settle - .14f * ease(depart.value, 0f, .32f)) *
-            (1f - .12f * paletteAmount(position.value))
+        scaleX = (1f + .054f * near + .008f * settle - .14f * ease(depart.value, 0f, .32f)) *
+            (1f - .06f * paletteAmount(position.value))
         scaleY = scaleX
     }, contentAlignment = Alignment.Center) {
         CompassDial(intro, position, accent)
@@ -261,53 +271,29 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
 
 private fun paletteAmount(position: Float) = (1f - abs(position - 1f)).coerceIn(0f, 1f)
 
-/** Soften the two cut edges as type rolls past. Isolate only the moving
- * text, so the mask never erases the sky or the button underneath it. */
-private fun Modifier.rollingEdges(position: State<Float>) = graphicsLayer {
-    clip = true
-    val t = paletteAmount(position.value)
-    if (t > 0f && t < 1f) compositingStrategy = TextCompositing.Offscreen
-}.drawWithCache {
-    val edge = minOf(.21f, 8.sp.toPx() / size.height.coerceAtLeast(1f))
-    val ink = Color.Black
-    val mask = Brush.verticalGradient(
-        0f to ink, edge * .25f to ink.copy(.84f), edge * .75f to ink.copy(.16f),
-        edge to Color.Transparent, 1f - edge to Color.Transparent,
-        1f - edge * .75f to ink.copy(.16f), 1f - edge * .25f to ink.copy(.84f), 1f to ink,
-    )
-    onDrawWithContent {
-        drawContent()
-        val t = paletteAmount(position.value)
-        val fade = ease(minOf(t, 1f - t), 0f, .12f)
-        if (fade > 0f) drawRect(mask, alpha = fade, blendMode = BlendMode.DstOut)
-    }
-}
-
-/** The palette sits below the two shorter pages. Roll each text band with the
- * dial, joining the two measured edges so different line counts never overlap.
- * Reading position in layout also lets Back retrace a partly completed turn. */
+/** Reserve both labels' complete height. A short, reversible crossfade keeps
+ * the lettering intact while the palette expands below it. */
 @Composable
 private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifier,
     text: @Composable (Int) -> Unit) {
     val outer by remember(position) { derivedStateOf { if (position.value > 1f) 2 else 0 } }
-    Layout(modifier = modifier.fillMaxWidth().rollingEdges(position), content = {
+    Layout(modifier = modifier.fillMaxWidth(), content = {
         Box(Modifier.blockWhen(step != outer), contentAlignment = Alignment.Center) { text(outer) }
         Box(Modifier.blockWhen(step != 1), contentAlignment = Alignment.Center) { text(1) }
     }) { slots, bounds ->
         val t = paletteAmount(position.value)
-        val upper = if (t < 1f) slots[0].measure(bounds) else null
-        val lower = if (t > 0f) slots[1].measure(bounds) else null
-        val upperHeight = upper?.height ?: 0
-        val seam = upperHeight * (1f - t)
-        val height = (seam + (lower?.height ?: 0) * t).roundToInt()
+        val upper = slots[0].measure(bounds)
+        val lower = slots[1].measure(bounds)
+        val height = maxOf(upper.height, lower.height)
+        val distance = 8.dp.toPx()
         layout(bounds.maxWidth, height) {
-            upper?.placeWithLayer(0, 0) {
-                translationY = seam - upperHeight
-                alpha = 1f - t * t
+            upper.placeWithLayer(0, (height - upper.height) / 2) {
+                translationY = -distance * t
+                alpha = 1f - t
             }
-            lower?.placeWithLayer(0, 0) {
-                translationY = seam
-                alpha = t * (2f - t)
+            lower.placeWithLayer(0, (height - lower.height) / 2) {
+                translationY = distance * (1f - t)
+                alpha = t
             }
         }
     }
@@ -320,7 +306,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
     val padding = if (compact) 5.dp else 12.dp
     Column(Modifier.fillMaxWidth().padding(vertical = padding), horizontalAlignment = Alignment.CenterHorizontally) {
         WelcomeTextBand(step, position, Modifier.graphicsLayer {
-            val t = ease(intro.value, 1270f, 1680f)
+            val t = ease(intro.value, RabIntro.TitleStart, RabIntro.TitleEnd)
             alpha = t
             translationY = 15.dp.toPx() * (1f - t)
             scaleX = .965f + .035f * t
@@ -336,7 +322,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                 letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         }
         WelcomeTextBand(step, position, Modifier.padding(horizontal = 6.dp, vertical = padding).graphicsLayer {
-            val t = ease(intro.value, 1390f, 1810f)
+            val t = ease(intro.value, RabIntro.SubtitleStart, RabIntro.SubtitleEnd)
             alpha = t
             translationY = 12.dp.toPx() * (1f - t)
         }) { page ->
@@ -353,7 +339,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
                 fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
         }
         val shown by remember(position) { derivedStateOf { paletteAmount(position.value) > 0f } }
-        val ready by remember(position) { derivedStateOf { position.value == 1f } }
+        val ready by remember(position) { derivedStateOf { abs(position.value - 1f) <= RabIntro.StepTolerance } }
         if (step == 1 || shown) {
             // Measure the card at its final size. Changing only the allocated
             // space keeps the swatches round and the shadow clear of the crop.
@@ -379,6 +365,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
 @Composable
 private fun WelcomeButton(tag: String, fill: Color, enabled: Boolean, onClick: () -> Unit,
     content: @Composable RowScope.() -> Unit) {
+    val foreground = if (fill.luminance() > .179f) Color.Black else Color.White
     val interaction = remember { MutableInteractionSource() }
     val held by interaction.collectIsPressedAsState()
     val pressure = animateFloatAsState(if (held) .976f else 1f,
@@ -394,7 +381,7 @@ private fun WelcomeButton(tag: String, fill: Color, enabled: Boolean, onClick: (
                 scale(pressure.value) { this@drawWithContent.drawContent() }
             }.border(.8.dp, Brush.verticalGradient(listOf(Color.White.copy(.44f), Color.Transparent)), CircleShape),
             colors = ButtonDefaults.buttonColors(containerColor = fill,
-                contentColor = if (fill.luminance() > .179f) Color.Black else Color.White),
+                contentColor = foreground, disabledContainerColor = fill, disabledContentColor = foreground),
             content = content)
     }
 }
@@ -403,10 +390,13 @@ private fun WelcomeButton(tag: String, fill: Color, enabled: Boolean, onClick: (
 private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>, intro: State<Float>,
     depart: State<Float>, compact: Boolean, position: State<Float>, advance: () -> Unit, finish: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val available by remember(intro) { derivedStateOf { intro.value >= 1660f } }
+    val available by remember(intro) { derivedStateOf { intro.value >= RabIntro.ActionsAvailable } }
+    val ready by remember(position, step) {
+        derivedStateOf { abs(position.value - step.toFloat()) <= RabIntro.StepTolerance }
+    }
     Column(Modifier.widthIn(max = 370.dp).fillMaxWidth().blockWhen(!available).graphicsLayer {
-        val t = ease(intro.value, 1490f, RabIntro.Duration.toFloat())
-        alpha = t
+        val t = ease(intro.value, RabIntro.ActionsStart, RabIntro.ActionsEnd)
+        alpha = ease(intro.value, RabIntro.ActionsStart, RabIntro.ActionsAvailable)
         translationY = (1f - t) * 22.dp.toPx() + ease(depart.value, 0f, .32f) * 12.dp.toPx()
     }, horizontalAlignment = Alignment.CenterHorizontally) {
         Canvas(Modifier.padding(vertical = if (compact) 6.dp else 19.dp).size(48.dp, 6.dp)
@@ -430,9 +420,9 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
             ask -> "welcome_default"
             else -> "welcome_finish"
         }
-        WelcomeButton(tag, accent.value, enabled = !role.pending, onClick = {
+        WelcomeButton(tag, accent.value, enabled = available && ready && !role.pending, onClick = {
             when {
-                position.value != step.toFloat() || !available -> Unit
+                !available || !ready || role.pending -> Unit
                 step < 2 -> advance()
                 ask -> role.request()
                 else -> finish()
@@ -454,7 +444,8 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
         val later = animateFloatAsState(if (ask) 1f else 0f,
             tween(if (ask) 190 else 110, delayMillis = if (ask) 115 else 0), label = "skip default browser")
         Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 56.dp), contentAlignment = Alignment.Center) {
-            if (ask || later.value > 0f) TextButton(onClick = finish, enabled = !role.pending,
+            if (ask || later.value > 0f) TextButton(onClick = { if (available && ready && !role.pending) finish() },
+                enabled = available && ready && !role.pending,
                 modifier = Modifier.blockWhen(!ask).graphicsLayer { alpha = later.value }.testTag("welcome_later")) {
                 Text("暂不设置，开始浏览", color = colors.onSurfaceVariant, fontSize = 15.sp)
             }
@@ -469,7 +460,7 @@ private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State
     Box(Modifier.fillMaxSize().graphicsLayer {
         val flat = RabIntro.tilt(intro.value)
         rotationX = RabIntro.Pitch * flat
-        rotationZ = RabIntro.Roll * flat + position.value * 90f
+        rotationZ = RabIntro.Roll * flat + position.value * 24f
     }.drawWithCache {
         val r = (size.minDimension * .458f).coerceAtLeast(1f)
         val ink = tint.value
@@ -490,12 +481,14 @@ private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State
         }
         onDrawBehind {
             val ms = intro.value
-            val reveal = ease(ms, 380f, 1120f)
+            val reveal = ease(ms, RabIntro.DialStart, RabIntro.DialEnd)
             if (reveal <= 0f) return@onDrawBehind
             val sweep = RabIntro.sweep(ms)
-            val light = ease(ms, 442f, 720f) * (1f - ease(ms, 1190f, RabIntro.Dock))
-            val lock = ease(ms, 1160f, 1490f)
-            val pulse = ease(ms, 1210f, 1440f) - ease(ms, 1440f, 1800f)
+            val light = ease(ms, RabIntro.LightStart, RabIntro.LightFull) *
+                (1f - ease(ms, RabIntro.LightFade, RabIntro.Dock))
+            val lock = ease(ms, RabIntro.LockStart, RabIntro.NeedleFade)
+            val pulse = ease(ms, RabIntro.PulseStart, RabIntro.Dock) -
+                ease(ms, RabIntro.Dock, RabIntro.PulseEnd)
             drawCircle(glow, r * 1.17f, alpha = reveal * (.83f + .17f * pulse))
             drawCircle(glass, r, alpha = reveal * .66f)
             drawArc(rim, 90f, -360f * sweep, false, origin, bounds, alpha = reveal, style = stroke)

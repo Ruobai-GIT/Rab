@@ -8,9 +8,58 @@ import kotlin.math.sin
 /** One clock, in animator-scaled milliseconds. Coordinates are fractions of
  * the dial, so the same path fits the compact and landscape layouts. */
 internal object RabIntro {
-    const val Duration = 1968
+    const val Duration = 1760
     const val Launch = 96f
-    private const val Stride = 96f
+    private const val Stride = 80f
+    private const val SpanCount = 14
+    const val Dock = Launch + SpanCount * Stride
+    const val StepTolerance = .003f
+
+    const val TitleStart = 880f
+    const val TitleEnd = 1280f
+    const val SubtitleStart = 976f
+    const val SubtitleEnd = 1424f
+    const val ActionsStart = 1120f
+    const val ActionsAvailable = 1488f
+    const val ActionsEnd = 1552f
+
+    const val NeedleStart = 64f
+    const val NeedleVisible = 176f
+    const val NeedleFade = 1264f
+    const val NeedleEnd = 1344f
+    const val FlightStart = 128f
+    const val UnfoldStart = 16f
+    const val UnfoldEnd = 352f
+    const val GleamStart = 80f
+    const val GleamEnd = 432f
+    const val WakeDuration = 280f
+    const val GlassStart = 400f
+    const val GlassEnd = 896f
+    const val ShineStart = 1040f
+    const val ShineEnd = 1456f
+
+    const val TiltStart = 480f
+    const val TiltEnd = 1120f
+    const val SweepStart = 192f
+    const val SweepRelease = 784f
+    const val SweepEnd = 984f
+    const val DialStart = 240f
+    const val DialEnd = 944f
+    const val LightStart = 320f
+    const val LightFull = 608f
+    const val LightFade = 1008f
+    const val LockStart = 976f
+    const val PulseStart = 1024f
+    const val PulseEnd = 1536f
+
+    const val SkyEnd = 784f
+    const val DriftStart = 112f
+    const val DriftEnd = 1280f
+    const val PullbackStart = 128f
+    const val PullbackEnd = 1152f
+    const val SettleStart = 1104f
+    const val SettlePeak = 1232f
+    const val SettleEnd = 1472f
     const val Tile = .56f
     const val Crop = 1.19f
     const val Artwork = 1254f
@@ -19,7 +68,7 @@ internal object RabIntro {
     private val socket = (pivot - Offset(Artwork / 2f, Artwork / 2f)) * UnitScale
     private val start = Offset(0f, .175f)
 
-    // Each span takes 96 ms. Spacing the controls closer around the last
+    // Each span takes 80 ms. Spacing the controls closer around the last
     // turn makes the needle slow down *before* it changes direction. Three
     // coincident controls at each end give zero velocity and acceleration.
     private val path = arrayOf(
@@ -30,7 +79,9 @@ internal object RabIntro {
         Offset(-.352f, .107f), socket - Offset(140f, -91f) * .000707f,
         socket, socket, socket,
     )
-    val Dock = Launch + (path.size - 3) * Stride
+    init {
+        check(path.size - 3 == SpanCount) { "Intro controls must match the timeline" }
+    }
 
     fun ease(time: Float, from: Float, to: Float) = SafariMotion.smooth((time - from) / (to - from))
 
@@ -57,9 +108,9 @@ internal object RabIntro {
         return atan2(chord.y, chord.x) * 57.29578f
     }
 
-    const val Pitch = 47f
-    const val Roll = -10f
-    fun tilt(ms: Float) = 1f - ease(ms, 570f, 1330f)
+    const val Pitch = 38f
+    const val Roll = -7f
+    fun tilt(ms: Float) = 1f - ease(ms, TiltStart, TiltEnd)
 
     // Read the bearing in the tilted dial's plane. Zero is six o'clock.
     // As the needle cuts inside the rim, let its reflection carry on around
@@ -75,7 +126,7 @@ internal object RabIntro {
         val y = (p.y * c + p.x * s) / cos(Pitch * flat * .017453292f)
         val turns = atan2(x, y) / 6.2831855f
         val tracked = if (turns < 0f && p.x < 0f) turns + 1f else turns.coerceAtLeast(0f)
-        val release = ease(ms, 936f, 1168f)
-        return tracked + (ease(ms, 225f, Dock) - tracked) * release
+        val release = ease(ms, SweepRelease, SweepEnd)
+        return tracked + (ease(ms, SweepStart, Dock) - tracked) * release
     }
 }

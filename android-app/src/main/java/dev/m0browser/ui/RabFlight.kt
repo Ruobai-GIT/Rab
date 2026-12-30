@@ -59,7 +59,7 @@ private class Needle {
         listOf(frost, Color(0xFFAB83FF), Color(0xFF7443FF), Color(0xFFE6E8FF)),
         Offset(194f, 650f), Offset(477f, 571f),
     )
-    private val light = Brush.radialGradient(listOf(violet.copy(.20f), violet.copy(0f)), Offset.Zero, 225f)
+    private val light = Brush.radialGradient(listOf(violet.copy(.12f), violet.copy(0f)), Offset.Zero, 225f)
     private val reflection = Brush.linearGradient(
         listOf(frost.copy(0f), frost.copy(.36f), Color.White.copy(.88f), Color.White.copy(.12f), frost.copy(0f)),
         Offset(0f, 650f), Offset(138f, 688f),
@@ -68,17 +68,18 @@ private class Needle {
 
     fun draw(scope: DrawScope, ms: Float) = with(scope) {
         // Let the sky cover the previous page before the leading edge catches light.
-        val alpha = ease(ms, 64f, 215f) * (1f - ease(ms, 1490f, 1570f))
+        val alpha = ease(ms, RabIntro.NeedleStart, RabIntro.NeedleVisible) *
+            (1f - ease(ms, RabIntro.NeedleFade, RabIntro.NeedleEnd))
         if (alpha == 0f) return@with
         val span = size.minDimension
         val here = center + RabIntro.point(ms) * span
-        val u = ease(ms, 160f, RabIntro.Dock)
-        val open = ease(ms, 16f, 420f)
+        val u = ease(ms, RabIntro.FlightStart, RabIntro.Dock)
+        val open = ease(ms, RabIntro.UnfoldStart, RabIntro.UnfoldEnd)
         val flatten = ease(u, .79f, 1f)
-        val bank = 1.42f * (1f - open) + .99f * sin(u * 6.2831855f) * (1f - flatten)
-        val depth = 1f + 2.34f * (1f - ease(u, 0f, .39f)) + .56f *
+        val bank = 1.18f * (1f - open) + .72f * sin(u * 6.2831855f) * (1f - flatten)
+        val depth = 1f + 1.06f * (1f - ease(u, 0f, .39f)) + .28f *
             (ease(u, .45f, .76f) - ease(u, .76f, 1f))
-        val yaw = RabIntro.bearing(ms) - 68f * (1f - open)
+        val yaw = RabIntro.bearing(ms) - 48f * (1f - open)
         val zoom = span * RabIntro.UnitScale * depth
         val gloss = alpha * (1f - flatten)
         withTransform({
@@ -93,17 +94,17 @@ private class Needle {
                 translate(-RabIntro.pivot.x, -RabIntro.pivot.y)
             }) {
                 drawPath(pointer, enamel, alpha)
-                drawPath(wing, iridescence, gloss * (.71f + .26f * sin(bank)))
+                drawPath(wing, iridescence, gloss * (.58f + .18f * sin(bank)))
                 drawLine(Color.White, Offset(309f, 660f), Offset(475f, 557f), 1.65f, alpha = gloss * .78f)
                 // One narrow glint passes along the folded faces as they open.
                 // Clip the light to the actual contour, including the notch.
-                val gleam = ease(ms, 86f, 518f)
+                val gleam = ease(ms, RabIntro.GleamStart, RabIntro.GleamEnd)
                 if (gleam > 0f && gleam < 1f) clipPath(pointer) {
                     withTransform({ translate(10f + 518f * gleam, 0f) }) {
-                        drawRect(reflection, Offset(-60f, 530f), Size(260f, 260f), gloss * .66f)
+                        drawRect(reflection, Offset(-60f, 530f), Size(260f, 260f), gloss * .44f)
                     }
                 }
-                drawPath(pointer, Color.White, gloss * .56f, style = outline)
+                drawPath(pointer, Color.White, gloss * .36f, style = outline)
             }
         }
     }
@@ -124,10 +125,10 @@ private class Wake {
     )
 
     fun draw(scope: DrawScope, ms: Float) = with(scope) {
-        val u = ease(ms, 160f, RabIntro.Dock)
+        val u = ease(ms, RabIntro.FlightStart, RabIntro.Dock)
         val opacity = ease(u, 0f, .13f) * (1f - ease(u, .83f, .998f))
         if (opacity <= 0f || size.minDimension <= 0f) return@with
-        val duration = minOf(ms - RabIntro.Launch, 350f)
+        val duration = minOf(ms - RabIntro.Launch, RabIntro.WakeDuration)
         val sampleMs = duration / count
         silk.reset()
         facet.reset()
@@ -140,7 +141,7 @@ private class Wake {
         thread.moveTo(head.x, head.y)
         for (i in 0..count) {
             val k = i.toFloat() / count
-            val s = ease(ms - duration * k, 160f, RabIntro.Dock)
+            val s = ease(ms - duration * k, RabIntro.FlightStart, RabIntro.Dock)
             // Carry the last two samples forward. No boxed points or per-frame list.
             val next = if (i == count) p else RabIntro.point(ms - duration * (i + 1) / count)
             val v = before - next
@@ -150,7 +151,7 @@ private class Wake {
             // widths per second, measured across the two adjacent time samples.
             val stretch = ease(distance, 0f, 2.1f * 2f * sampleMs / 1000f)
             val twist = cos(5f * s)
-            val width = .049f * (4f * k * (1f - k)) * (.44f + .56f * twist * twist) * stretch
+            val width = .034f * (4f * k * (1f - k)) * (.44f + .56f * twist * twist) * stretch
             val edge = p + normal * width
             val inner = p - normal * width
             val crease = p + normal * (width * sin(9f * k + 7f * u))
@@ -175,10 +176,10 @@ private class Wake {
             translate(scope.center.x, scope.center.y)
             scale(span, span, Offset.Zero)
         }) {
-            drawPath(silk, spectrum, .34f * opacity)
-            drawPath(facet, spectrum, .52f * opacity)
-            drawPath(silk, Color.White, .55f * opacity, style = Stroke(.65.dp.toPx() / span))
-            drawPath(thread, Color.White, .94f * opacity, style = Stroke(.95.dp.toPx() / span))
+            drawPath(silk, spectrum, .23f * opacity)
+            drawPath(facet, spectrum, .34f * opacity)
+            drawPath(silk, Color.White, .38f * opacity, style = Stroke(.65.dp.toPx() / span))
+            drawPath(thread, Color.White, .64f * opacity, style = Stroke(.95.dp.toPx() / span))
         }
     }
 }
@@ -197,7 +198,7 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
     // margin Android crops it to a square until the first fully opaque frame.
     val margin = 34.dp
     Box(Modifier.fillMaxSize(RabIntro.Tile).glassLayer(outset = margin) {
-        val reveal = ease(intro.value, 640f, 1150f)
+        val reveal = ease(intro.value, RabIntro.GlassStart, RabIntro.GlassEnd)
         alpha = reveal
         rotationX = 27f * (1f - reveal)
         rotationZ = -9f * (1f - reveal)
@@ -225,7 +226,7 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
                 Offset(290f * f, 560f * f), Offset(325f * f, 770f * f))
             onDrawWithContent {
                 drawContent()
-                val cover = 1f - ease(intro.value, RabIntro.Dock, 1490f)
+                val cover = 1f - ease(intro.value, RabIntro.Dock, RabIntro.NeedleFade)
                 if (cover > 0f) drawPath(socket, seam, cover)
             }
         })
@@ -233,11 +234,11 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
             val shine = Brush.linearGradient(listOf(Color.White.copy(0f), Color.White, Color.White.copy(0f)),
                 Offset.Zero, Offset(size.width * .52f, size.height * .24f))
             onDrawBehind {
-                val t = ease(intro.value, 1250f, 1750f)
+                val t = ease(intro.value, RabIntro.ShineStart, RabIntro.ShineEnd)
                 if (t > 0f && t < 1f) {
                     val dx = size.width * (2.3f * t - .8f)
                     withTransform({ translate(dx, 0f) }) {
-                        drawRect(shine, Offset(-dx, 0f), size, alpha = .22f)
+                        drawRect(shine, Offset(-dx, 0f), size, alpha = .14f)
                     }
                 }
             }
@@ -245,6 +246,6 @@ internal fun BoxScope.RabFlight(intro: State<Float>, tint: State<Color>) {
     }
     Canvas(Modifier.matchParentSize()) {
         val ms = intro.value
-        if (ms < 1570f) needle.draw(this, ms)
+        if (ms < RabIntro.NeedleEnd) needle.draw(this, ms)
     }
 }

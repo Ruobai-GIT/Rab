@@ -11,9 +11,12 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.WindowManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.ViewCompat
@@ -21,6 +24,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
+import dev.m0browser.ui.RabIntro
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -131,27 +135,54 @@ class RabWelcomeTest {
             File(reports, "welcome-" + name + ".png").outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { image.recycle() }
     }
-    private fun upperFraction(tag: String): Float {
-        val parts = rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes()
-            .map { it.boundsInRoot }.sortedBy { it.top }
-        assertEquals(tag, 2, parts.size)
-        assertTrue("Empty $tag during turn", parts.all { it.height > 1f })
-        assertEquals("Unmatched $tag edges", parts[0].bottom, parts[1].top, 1f)
-        return parts[0].height / (parts[0].height + parts[1].height)
-    }
-    private fun checkRollingText() {
-        for (tag in listOf("welcome_title", "welcome_subtitle")) {
-            // Only the current label should be announced. Inspect both in the unmerged tree.
-            node(tag).assertExists()
-            upperFraction(tag)
+    private fun wholeLabels(tag: String, checkAnnouncement: Boolean = true): List<Rect> {
+        val labels = rule.onAllNodesWithTag(tag, useUnmergedTree = true)
+        val parts = labels.fetchSemanticsNodes()
+        assertEquals("Both complete labels must remain mounted for $tag", 2, parts.size)
+        // The other label may still be drawn while fading, but only the current
+        // label belongs to the merged accessibility tree.
+        if (checkAnnouncement && tag == "welcome_action_text") {
+            // Material Button merges the current label into its own semantics.
+            assertEquals("Only one action label may be announced", 1,
+                action().fetchSemanticsNode().config[SemanticsProperties.Text].size)
+        } else if (checkAnnouncement) rule.onAllNodesWithTag(tag).assertCountEquals(1)
+        return parts.mapIndexed { index, part ->
+            val bounds = part.boundsInRoot
+            assertTrue("Empty $tag label $index", part.size.width > 1 && part.size.height > 1)
+            assertEquals("Horizontally clipped $tag label $index", part.size.width.toFloat(), bounds.width, 1f)
+            assertEquals("Vertically clipped $tag label $index", part.size.height.toFloat(), bounds.height, 1f)
+            val layouts = mutableListOf<TextLayoutResult>()
+            labels[index].performSemanticsAction(SemanticsActions.GetTextLayoutResult) { get -> assertTrue(get(layouts)) }
+            val text = layouts.single()
+            assertFalse("Overflowing $tag label $index", text.hasVisualOverflow)
+            repeat(text.lineCount) { line ->
+                assertFalse("Ellipsized $tag label $index line $line", text.isLineEllipsized(line))
+            }
+            bounds
         }
     }
+    private fun checkWholeText() {
+        for (tag in listOf("welcome_title", "welcome_subtitle")) {
+            node(tag).assertExists()
+            wholeLabels(tag)
+        }
+    }
+    private fun action(): SemanticsNodeInteraction {
+        val tag = listOf("welcome_next", "welcome_default", "welcome_finish").single {
+            rule.onAllNodesWithTag(it).fetchSemanticsNodes().isNotEmpty()
+        }
+        return node(tag)
+    }
     private fun checkActionTurn() {
-        assertEquals("Button and title must turn together", upperFraction("welcome_title"),
-            upperFraction("welcome_action_text"), .035f)
+        wholeLabels("welcome_title")
+        val button = action().fetchSemanticsNode().boundsInRoot
+        for (label in wholeLabels("welcome_action_text")) {
+            assertEquals("Action label moved off its button centre", button.center.x, label.center.x, 1f)
+            assertTrue("Action label was cut by its button", label.top >= button.top - 1f && label.bottom <= button.bottom + 1f)
+        }
     }
     private fun cancelWelcomePress() {
-        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         fun button() = node("welcome_next").assertIsEnabled().fetchSemanticsNode().boundsInRoot
         val target = button()
         rule.onRoot().performTouchInput { down(target.center) }
@@ -167,9 +198,10 @@ class RabWelcomeTest {
         shot("17-press-cancelled")
     }
     private fun reverseRoleTurn(held: Boolean) {
-        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         rule.mainClock.autoAdvance = false
         try {
+            val hitArea = action().fetchSemanticsNode().boundsInRoot
             node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
             rule.mainClock.advanceTimeBy(128)
             checkActionTurn()
@@ -179,8 +211,10 @@ class RabWelcomeTest {
             node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
             for (ms in 32..512 step 32) {
                 rule.mainClock.advanceTimeBy(32)
+                checkWholeText()
+                checkActionTurn()
+                assertEquals("Back moved the action hit area at $ms", hitArea, action().fetchSemanticsNode().boundsInRoot)
                 if (ms == 96) {
-                    checkActionTurn()
                     node("welcome_next").assertTextEquals("继续")
                 }
                 shot("16-role-return-" + ms.toString().padStart(4, '0'))
@@ -197,9 +231,12 @@ class RabWelcomeTest {
         assertEquals(held, manager.isRoleHeld(RoleManager.ROLE_BROWSER))
     }
     private fun sample(tag: String, phase: String, duration: Int, interval: Int = 32) {
-        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return tap(tag)
+        if (!ValueAnimator.areAnimatorsEnabled()) return tap(tag)
         rule.mainClock.autoAdvance = false
         try {
+            val stableAction = if (phase == "02-palette" || phase == "05-role") {
+                action().fetchSemanticsNode().boundsInRoot
+            } else null
             node(tag).performSemanticsAction(SemanticsActions.OnClick)
             for (t in interval..duration step interval) {
                 rule.mainClock.advanceTimeBy(interval.toLong())
@@ -214,24 +251,29 @@ class RabWelcomeTest {
                     node("welcome_title").assertTextEquals("选择主题色")
                     node("accent_0").assertDoesNotExist()
                 }
-                if ((phase == "02-palette" || phase == "05-role") && t == 128) checkRollingText()
-                if (phase == "05-role" && t == 128) checkActionTurn()
+                if (stableAction != null) {
+                    assertEquals("Step transition moved the action hit area at $t", stableAction,
+                        action().fetchSemanticsNode().boundsInRoot)
+                    checkWholeText()
+                    if (phase == "05-role") checkActionTurn()
+                }
                 shot(phase + "-" + t.toString().padStart(4, '0'))
             }
         } finally { rule.mainClock.autoAdvance = true }
         rule.waitForIdle()
     }
     private fun reversePaletteTurn() {
-        if (!capture || !ValueAnimator.areAnimatorsEnabled()) return
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         fun logoWidth() = node("welcome_logo").fetchSemanticsNode().boundsInRoot.width
         val atRest = logoWidth()
         val originalAccent = settings.getInt("accent", 0)
         rule.mainClock.autoAdvance = false
         try {
+            val hitArea = action().fetchSemanticsNode().boundsInRoot
             node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
             rule.mainClock.advanceTimeBy(160)
             val turning = logoWidth()
-            assertTrue("Dial should be between stops", turning < atRest && turning > atRest * .88f)
+            assertTrue("Dial should be between stops", turning < atRest && turning > atRest * .94f)
             shot("15-return-0000")
             // A second tap during travel must not jump to the browser role.
             node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
@@ -239,6 +281,8 @@ class RabWelcomeTest {
             var previous = turning
             for (ms in 32..512 step 32) {
                 rule.mainClock.advanceTimeBy(32)
+                checkWholeText()
+                assertEquals("Back moved the action hit area at $ms", hitArea, action().fetchSemanticsNode().boundsInRoot)
                 val width = logoWidth()
                 // The first sample includes the tap and braking from the
                 // original velocity. It must stay well short of either stop.
@@ -258,6 +302,99 @@ class RabWelcomeTest {
         node("accent_0").assertDoesNotExist()
         assertEquals(originalAccent, settings.getInt("accent", 0))
         assertFalse(settings.getBoolean("welcomed", false))
+    }
+    private fun touchAt(point: Offset) {
+        rule.onRoot().performTouchInput { down(point); up() }
+        rule.waitForIdle()
+    }
+    private fun rapidBackToWelcome() {
+        fun titleLabels() = rule.onAllNodesWithTag("welcome_title", useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].map { label -> label.text } }
+        val hitArea = action().fetchSemanticsNode().boundsInRoot
+        node("welcome_next").performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(128)
+        val before = titleLabels()
+        assertTrue("Role text should be present during the outward turn",
+            before.flatten().any { it == "用 Rab 打开链接" || it == "一切就绪" })
+        node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
+        node("welcome_back").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals("Two Back presses swapped visible text before the palette boundary", before, titleLabels())
+        shot("19-double-back-start")
+        for (ms in 32..640 step 32) {
+            rule.mainClock.advanceTimeBy(32)
+            // The target can cross two steps. Its label is announced only once
+            // the corresponding visual half is mounted past the palette boundary.
+            wholeLabels("welcome_title", checkAnnouncement = false)
+            wholeLabels("welcome_subtitle", checkAnnouncement = false)
+            assertEquals("Two Back presses moved the action hit area at $ms", hitArea,
+                action().fetchSemanticsNode().boundsInRoot)
+        }
+        node("welcome_title").assertTextEquals("欢迎使用 Rab")
+        node("welcome_next").assertIsEnabled().assertTextEquals("继续")
+        node("welcome_skip").assertIsDisplayed().assertIsEnabled()
+        checkWholeText()
+        shot("19-double-back-finished")
+    }
+    private fun replayRestoresProgressAndGatesInput(restingAction: Rect) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        val original = rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId }
+        val originalAccent = settings.getInt("accent", 0)
+        more()
+        node("more_welcome").performScrollTo()
+        rule.mainClock.autoAdvance = false
+        try {
+            node("more_welcome").performSemanticsAction(SemanticsActions.OnClick)
+            // The menu dismisses before mounting the welcome page. Observe the
+            // mount one frame at a time so menu travel is never counted as intro time.
+            var frames = 0
+            while (rule.onAllNodesWithTag("welcome").fetchSemanticsNodes().isEmpty() && frames < 64) {
+                rule.mainClock.advanceTimeByFrame()
+                frames++
+            }
+            node("welcome").assertExists()
+            rule.mainClock.advanceTimeBy(800)
+            node("welcome_skip").assertIsDisplayed().assertIsEnabled()
+            node("welcome_next").assertDoesNotExist()
+            shot("18-intro-before-recreate")
+            rule.activityRule.scenario.recreate()
+            ready()
+            node("welcome_skip").assertIsDisplayed().assertIsEnabled()
+            node("welcome_next").assertDoesNotExist()
+            shot("18-intro-after-recreate")
+            // Leave 64 ms on the unavailable side, allowing one frame at mount
+            // and one at restoration. Restarting from zero or snapping to the end
+            // fails one of the two threshold checks.
+            rule.mainClock.advanceTimeBy(RabIntro.ActionsAvailable.toLong() - 800L - 64L)
+            node("welcome_next").assertDoesNotExist()
+            touchAt(restingAction.center)
+            node("welcome_next").assertDoesNotExist()
+            node("welcome_title").assertTextEquals("欢迎使用 Rab")
+            node("accent_0").assertDoesNotExist()
+            shot("18-intro-before-ready")
+            rule.mainClock.advanceTimeBy(160)
+            val next = node("welcome_next").assertIsDisplayed().assertIsEnabled().assertTextEquals("继续")
+            val target = next.fetchSemanticsNode().boundsInRoot.center
+            checkWholeText()
+            shot("18-intro-ready")
+            touchAt(target)
+            node("welcome_next").assertIsNotEnabled()
+            // A second real touch at the same location during the step change
+            // must not turn the first accepted tap into a browser-role request.
+            touchAt(target)
+            node("welcome_title").assertTextEquals("选择主题色")
+            node("welcome_default").assertDoesNotExist()
+            node("welcome_finish").assertDoesNotExist()
+            shot("18-intro-double-tap")
+            rule.mainClock.advanceTimeBy(640)
+            node("welcome_next").assertIsEnabled().assertTextEquals("继续")
+            checkWholeText()
+            rapidBackToWelcome()
+            node("welcome_skip").performTouchInput { click() }
+        } finally { rule.mainClock.autoAdvance = true }
+        rule.waitForIdle()
+        node("welcome").assertDoesNotExist()
+        assertEquals(originalAccent, settings.getInt("accent", 0))
+        assertEquals(original, rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId })
     }
     private fun ready() {
         M0TestSupport.waitUntil("browser ready", 30_000) {
@@ -388,12 +525,14 @@ class RabWelcomeTest {
         assertEquals(0xFF6941EB.toInt(), settings.getInt("accent", 0))
         more()
         node("more_welcome").performScrollTo()
-        // Include the menu dismissal and a short hold after the 1968 ms intro.
+        // Include the menu dismissal and a short hold after the intro.
         sample("more_welcome", "12-replay", 2400, interval = 16)
         node("welcome_title").assertTextEquals("欢迎使用 Rab")
         node("welcome_next").assertIsDisplayed().assertIsEnabled()
+        val restingAction = node("welcome_next").fetchSemanticsNode().boundsInRoot
         tap("welcome_skip")
         node("welcome").assertDoesNotExist()
+        replayRestoresProgressAndGatesInput(restingAction)
         if (ValueAnimator.areAnimatorsEnabled()) {
             // A skip mid-turn must not finish setup twice or navigate the tab.
             more()
