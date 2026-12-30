@@ -81,6 +81,15 @@ internal fun SafariBrowser(
     }
 }
 
+// Keep this deterministic layout rule callable by the separate release instrumentation APK.
+@androidx.annotation.Keep
+internal fun shouldReleaseAddressKeyboardOwnership(
+    editing: Boolean,
+    chromeEditing: Boolean,
+    keyboardOpen: Boolean,
+    keyboardTargetOpen: Boolean,
+): Boolean = !editing && !chromeEditing && (!keyboardOpen || keyboardTargetOpen)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowserContent(
@@ -175,7 +184,9 @@ private fun BrowserContent(
     // An incoming show request can hand ownership back before the hide reaches zero.
     // A web IME keeps resizing smoothly through its own closing animation.
     LaunchedEffect(draft != null, chrome.currentState, keyboardOpen, keyboardTargetOpen) {
-        if (draft == null && !chrome.currentState && (!keyboardOpen || keyboardTargetOpen)) addressKeyboardOwned = false
+        if (shouldReleaseAddressKeyboardOwnership(draft != null, chrome.currentState, keyboardOpen, keyboardTargetOpen)) {
+            addressKeyboardOwned = false
+        }
     }
     val webIme = !start && !restore && !addressKeyboardOwned && draft == null && !chrome.currentState && keyboardOpen &&
         page?.webView?.hasFocus() == true

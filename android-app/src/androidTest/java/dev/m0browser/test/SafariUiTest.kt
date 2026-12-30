@@ -55,6 +55,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewFeature
 import dev.m0browser.MainActivity
 import dev.m0browser.browser.TestPages
+import dev.m0browser.ui.shouldReleaseAddressKeyboardOwnership
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1968,6 +1969,31 @@ class SafariUiTest {
 
     @Test
     fun startControlsStayPinnedWhileThePageScrollsAndTheEditorExpands() {
+        val releasingStates = setOf(
+            listOf(false, false, false, false),
+            listOf(false, false, false, true),
+            listOf(false, false, true, true),
+        )
+        var policyCases = 0
+        for (editing in listOf(false, true)) for (chrome in listOf(false, true)) {
+            for (current in listOf(false, true)) for (target in listOf(false, true)) {
+                val inputs = listOf(editing, chrome, current, target)
+                assertEquals("address keyboard ownership for $inputs", inputs in releasingStates,
+                    shouldReleaseAddressKeyboardOwnership(editing, chrome, current, target))
+                policyCases++
+            }
+        }
+        assertEquals(16, policyCases)
+        assertFalse("address editing keeps keyboard ownership",
+            shouldReleaseAddressKeyboardOwnership(true, false, true, true))
+        assertFalse("outgoing address chrome keeps keyboard ownership",
+            shouldReleaseAddressKeyboardOwnership(false, true, true, true))
+        assertFalse("a positive closing address IME keeps ownership",
+            shouldReleaseAddressKeyboardOwnership(false, false, true, false))
+        assertTrue("an incoming show releases ownership while current IME stays positive",
+            shouldReleaseAddressKeyboardOwnership(false, false, true, true))
+        assertTrue("a fully closed IME releases address ownership",
+            shouldReleaseAddressKeyboardOwnership(false, false, false, false))
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         if (InstrumentationRegistry.getArguments().getString("nightPreview") == "true") {
             val mode = rule.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -2149,30 +2175,35 @@ class SafariUiTest {
             assertEquals(windowHeight, webTop() + M0TestSupport.runOnMainSyncReturn { web.height })
             File(reports, "address-back-edit.txt").writeText(
                 "heightChanges=${backEditHeights.size}\nwebKeyboardResized=true\nrestored=$windowHeight\n")
-            // A web editor can reverse the address IME hide before it reaches zero.
-            // Request the real web input connection on the first shrinking IME frame.
-            // This tests the platform handoff without adding a production test bridge.
+            // Request the real web input connection on a positive, shrinking IME frame.
+            // Android's default show can restart at zero when it cancels the hide.
+            // Record that platform behavior alongside the final document geometry.
             if (ValueAnimator.areAnimatorsEnabled()) {
                 click("address_bar")
                 rule.waitUntil(15_000L) { keyboardHeight() > 80 * density }
                 rule.awaitAddressControl("cancel_edit")
                 val initialIme = keyboardHeight()
                 val heights = mutableListOf<Int>()
-                var reversed = false
+                var requested = false
+                var requestHeight = -1
+                var requestPreviousHeight = -1
+                var requestFocused = false
+                var showAccepted = false
                 val decor = rule.activity.window.decorView
                 val callback = object : android.view.WindowInsetsAnimation.Callback(
                     android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
                     override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<android.view.WindowInsetsAnimation>): WindowInsets {
                         if (runningAnimations.any { (it.typeMask and WindowInsets.Type.ime()) != 0 }) {
                             val height = insets.getInsets(WindowInsets.Type.ime()).bottom
+                            val previousHeight = heights.lastOrNull() ?: initialIme
                             heights.add(height)
-                            if (!reversed && height in 1 until initialIme) {
-                                reversed = true
-                                web.post {
-                                    web.requestFocus()
-                                    rule.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                                        .showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-                                }
+                            if (!requested && height in 1 until initialIme && height < previousHeight) {
+                                requested = true
+                                requestHeight = height
+                                requestPreviousHeight = previousHeight
+                                requestFocused = web.requestFocus() && web.hasFocus()
+                                showAccepted = rule.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                                    .showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
                             }
                         }
                         return insets
@@ -2184,17 +2215,36 @@ class SafariUiTest {
                     rule.awaitAddressControl("tabs_button")
                     rule.waitUntil(15_000L) {
                         rule.waitForIdle()
-                        M0TestSupport.runOnMainSyncReturn { reversed } && keyboardHeight() > 80 * density &&
+                        M0TestSupport.runOnMainSyncReturn { requested } && keyboardHeight() > 80 * density &&
                             kotlin.math.abs(webTop() + M0TestSupport.runOnMainSyncReturn { web.height } -
                                 rule.onNodeWithTag("floating_bar", useUnmergedTree = true).fetchSemanticsNode().boundsInWindow.top) <= 2f
                     }
-                    M0TestSupport.runOnMainSync {
-                        assertTrue("web IME did not reverse the address hide", reversed)
-                        assertTrue("keyboard reached zero before handoff: $heights", heights.isNotEmpty() && heights.all { it > 0 })
+                    val sampledHeights = M0TestSupport.runOnMainSyncReturn {
+                        assertTrue("no web input request during the address hide", requested)
+                        assertTrue("web input request was outside a positive closing frame: $requestHeight/$initialIme",
+                            requestHeight in 1 until initialIme && requestHeight < requestPreviousHeight)
+                        assertTrue("web input did not acquire native focus", requestFocused)
+                        assertTrue("platform did not accept the web input show request", showAccepted)
+                        assertTrue("web input lost native focus", web.hasFocus())
+                        assertTrue("no IME animation samples", heights.isNotEmpty())
+                        heights.toList()
                     }
-                    assertEquals(webOrigin, webTop())
-                    File(reports, "address-ime-reversal.txt").writeText(
-                        "animated=true\nreversed=true\nminHeight=${M0TestSupport.runOnMainSyncReturn { heights.min() }}\nwebKeyboardResized=true\n")
+                    val handoffTop = webTop()
+                    val handoffBottom = handoffTop + M0TestSupport.runOnMainSyncReturn { web.height }
+                    val handoffBarTop = rule.onNodeWithTag("floating_bar", useUnmergedTree = true)
+                        .fetchSemanticsNode().boundsInWindow.top
+                    val handoffKeyboard = keyboardHeight()
+                    assertEquals(webOrigin, handoffTop)
+                    assertEquals(handoffBarTop, handoffBottom.toFloat(), 2f)
+                    assertTrue(handoffBottom < windowHeight - handoffKeyboard)
+                    File(reports, "address-ime-handoff.txt").writeText(
+                        "animated=true\npolicyCases=$policyCases\nrequestedDuringHide=true\n" +
+                            "initialHeight=$initialIme\nrequestHeight=$requestHeight\n" +
+                            "requestPreviousHeight=$requestPreviousHeight\nshowAccepted=true\n" +
+                            "requestFocused=true\nwebFocused=true\nminHeight=${sampledHeights.min()}\n" +
+                            "reachedZero=${sampledHeights.any { it == 0 }}\nheights=$sampledHeights\n" +
+                            "webOrigin=$webOrigin\nwebTop=$handoffTop\nwebBottom=$handoffBottom\nbarTop=$handoffBarTop\n" +
+                            "keyboardHeight=$handoffKeyboard\nwindowHeight=$windowHeight\nwebKeyboardResized=true\n")
                 } finally {
                     M0TestSupport.runOnMainSync {
                         decor.setWindowInsetsAnimationCallback(null)
@@ -2206,7 +2256,7 @@ class SafariUiTest {
                 rule.awaitAddressControl("tabs_button")
                 assertEquals(windowHeight, webTop() + M0TestSupport.runOnMainSyncReturn { web.height })
             } else {
-                File(reports, "address-ime-reversal.txt").writeText("animated=false\n")
+                File(reports, "address-ime-handoff.txt").writeText("animated=false\npolicyCases=$policyCases\n")
             }
             // A dark compact pill over a bright page makes a stray opaque bottom band visible.
             M0TestSupport.evalJsBlocking(host, tabId, """
