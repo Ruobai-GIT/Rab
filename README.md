@@ -2,17 +2,17 @@
 
 Rab 是一款面向 Android 10 及以上系统的浏览器。上滑底部地址栏或双指捏拢网页即可查看标签，在卡片上双指张开可回到网页。界面使用 Jetpack Compose，网页由系统 WebView 渲染，Rust 负责标签状态、地址解析和本地存储。
 
-**[下载 Rab 0.2.102](https://github.com/Ruobai-GIT/Rab/releases/tag/v0.2.102)**　·　[完整使用指南](https://github.com/Ruobai-GIT/Rab/blob/v0.2.102/README.md)　·　[开发分支](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)　·　[全部版本](https://github.com/Ruobai-GIT/Rab/releases)
+**[下载 Rab 0.2.109](https://github.com/Ruobai-GIT/Rab/releases/tag/v0.2.109)**　·　[完整使用指南](https://github.com/Ruobai-GIT/Rab/blob/v0.2.109/README.md)　·　[开发分支](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)　·　[全部版本](https://github.com/Ruobai-GIT/Rab/releases)
 
 <p align="center">
-  <img src="docs/screenshots/v0.2.102/welcome.png" width="30%" alt="欢迎引导与玻璃罗盘">
-  <img src="docs/screenshots/v0.2.102/menu.png" width="30%" alt="从按钮位置展开的玻璃菜单">
-  <img src="docs/screenshots/v0.2.102/more.png" width="30%" alt="更多功能与主题入口">
+  <img src="docs/screenshots/v0.2.109/welcome.png" width="30%" alt="欢迎引导与玻璃罗盘">
+  <img src="docs/screenshots/v0.2.109/menu.png" width="30%" alt="从按钮位置展开的玻璃菜单">
+  <img src="docs/screenshots/v0.2.109/more.png" width="30%" alt="更多功能与主题入口">
 </p>
 <p align="center">
-  <img src="docs/screenshots/v0.2.102/downloads.png" width="30%" alt="多线程下载进度">
-  <img src="docs/screenshots/v0.2.102/plugins.png" width="30%" alt="规则插件与用户脚本">
-  <img src="docs/screenshots/v0.2.102/tabs.png" width="30%" alt="深色模式标签总览">
+  <img src="docs/screenshots/v0.2.109/downloads.png" width="30%" alt="多线程下载进度">
+  <img src="docs/screenshots/v0.2.109/plugins.png" width="30%" alt="规则插件与用户脚本">
+  <img src="docs/screenshots/v0.2.109/tabs.png" width="30%" alt="深色模式标签总览">
 </p>
 
 截图取自本版 GitHub Actions 的 Android 15 模拟器，依次为欢迎引导、页面菜单、更多功能、下载、插件和深色标签总览。静态截图不表示真机动画帧率。
@@ -21,8 +21,8 @@ Rab 是一款面向 Android 10 及以上系统的浏览器。上滑底部地址�
 
 | 安装包 | 下载体积 | 校验文件 |
 | --- | --- | --- |
-| [ARM64 手机包](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.102/Rab-0.2.102-arm64-release.apk) | 10.34 MiB · 10,843,768 字节 | [SHA-256](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.102/Rab-0.2.102-arm64-release.apk.sha256) |
-| [通用包 · ARM64 / x86_64](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.102/Rab-0.2.102-release.apk) | 12.59 MiB · 13,196,912 字节 | [SHA-256](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.102/Rab-0.2.102-release.apk.sha256) |
+| [ARM64 手机包](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.109/Rab-0.2.109-arm64-release.apk) | 10.34 MiB · 10,843,768 字节 | [SHA-256](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.109/Rab-0.2.109-arm64-release.apk.sha256) |
+| [通用包 · ARM64 / x86_64](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.109/Rab-0.2.109-release.apk) | 12.59 MiB · 13,196,960 字节 | [SHA-256](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.109/Rab-0.2.109-release.apk.sha256) |
 
 ARM64 手机可选择手机包。x86_64 设备和模拟器请使用通用包。两个安装包使用相同代码、资源、包名、版本和签名。包名沿用 <code>dev.m0browser</code>，同签名旧版可以直接覆盖更新。若系统提示签名冲突或版本过低，请保留原应用与数据，先核对安装包。
 
@@ -30,22 +30,29 @@ ARM64 手机可选择手机包。x86_64 设备和模拟器请使用通用包。�
 <summary>查看安装包 SHA-256</summary>
 
 ```text
-23e59503a3cef61a902a0ad724cdde40dc59cb1dca802f1a2fb2dac6d21c3195  Rab-0.2.102-arm64-release.apk
-311b03ccc93f4222ae1e192f7cf6f1c05e13710f90ec6a34152b1f96079cfc19  Rab-0.2.102-release.apk
+29c67cbfa1587d59af8e5ce74b42e6af5725a8da7a0feec3d59137ee3afdd4fc  Rab-0.2.109-arm64-release.apk
+ebed4389943d6a2becf3c48ef35b5c13d75430b6dfc746ce1a5ab94d6909bc75  Rab-0.2.109-release.apk
 ```
 
 </details>
 
 ## 本版更新
 
-已安装 Rab 的用户可以在 **页面菜单 → 更多 → 查看欢迎引导** 重播动画，原有标签页会保留。
+### 保存账号密码
 
-- 优化欢迎引导。紫色指针沿罗盘落入 Rab 图标，减少大幅缩放、光带与高光，欢迎文字和按钮更早衔接。开场约 1.76 秒，约 1.49 秒后可以继续。
-- 欢迎页按显示尺寸解码图标，切换步骤时复用文字布局。指针、罗盘和文字各自就位后，对应图层停止随开场时钟刷新。
-- 从欢迎页进入主题色和默认浏览器设置时，标题、说明与按钮文字错开淡出和淡入，减轻切换中的重影。中途点返回，文字会从当前位置退回。界面重建后继续播放，关闭系统动画时直接显示完整页面。
-- 统一引导标题、说明与按钮标签的完整宽度布局，测量全文并检查溢出和裁切。步骤切换时只暴露一份非空的无障碍文案，透明文字层不拦截按钮触摸。
-- 保留本机加密密码库、按网站授权的用户脚本和玻璃菜单。地址编辑期间保持网页高度，处理取消、返回及键盘尚未收起时切回网页输入的交接。
-- 压缩 APK 内的 DEX，并优化 Rust 发布体积。相较 0.2.85 的 26,795,608 字节，通用包下载体积减少 50.75%，ARM64 包减少 59.53%。安装时会解压 DEX，下载缩减比例不等于安装后占用的减少比例。
+Android 11 及以上现在会直接请求**锁屏 PIN、图案或密码**，避免指纹或人脸验证通过后，密码库密钥仍处于锁定状态。Android 10 沿用系统确认界面。沿用 0.2.102 的密钥别名、密钥参数和密文格式。在一台单独的 Android 15 模拟器上，测试用 0.2.102 正式版写入合成账号，覆盖安装本版通用包后，用临时锁屏 PIN 重新验证，成功读回原网站、账号和密码。升级前后应用 UID、完整密文和记录标识一致。
+
+取消验证后，只要保存提示仍有效、网页来源未变，就可以再次点“保存”。如果验证未完成，窗口会提示“尚未保存”。点“暂不保存”会关闭提示，已有记录保持不变。Rab 会在写入后重新打开文件，核对完整密文，再提示保存成功。想查看已保存的账号，请打开**页面菜单 → 更多 → 账号与密码 → 解锁密码库**。
+
+### 欢迎引导
+
+视角轻轻跟随紫色指针，再回到罗盘中央。指针沿表盘减速，落进 Rab 的字母 R。开场约 1.76 秒，约 1.49 秒后就能点“继续”。已安装 Rab 的用户可以在 **页面菜单 → 更多 → 查看欢迎引导** 重播动画，原有标签页会保留。
+
+切换步骤时，标题、说明和按钮文字错开淡出和淡入，减轻重影。选色卡整张浮现，边缘保留圆角高光，去掉透过玻璃的矩形阴影。短屏可以滚动查看。中途点返回，文字和“暂不设置”会从当前位置退回。界面重建后继续播放，关闭系统动画时直接显示完整页面。
+
+### 下载体积
+
+相较 0.2.85 的 26,795,608 字节，通用包下载体积减少 50.75%，ARM64 包减少 59.53%。安装时会解压 DEX，下载缩减比例不等于安装后占用的减少比例。
 
 ## 常用功能
 
@@ -62,22 +69,35 @@ ARM64 手机可选择手机包。x86_64 设备和模拟器请使用通用包。�
 
 ### 密码与脚本的边界
 
-密码库仅保存在本机，30 秒后、切到后台或切换标签时锁定。敏感界面禁止系统截图。密码库没有云同步、导出和恢复口令，卸载应用或系统重置密钥会失去访问能力。准确来源匹配、身份认证及失败保留策略见[使用指南](https://github.com/Ruobai-GIT/Rab/blob/v0.2.102/README.md#账号与密码)。
+账号、密码和网站来源在本机使用 AES-256-GCM 加密，密钥由 Android Keystore 管理。为调用 Android 11 及以上的系统验证窗口，Rab 声明了普通权限 `USE_BIOMETRIC`。在这些系统上，密码库只请求锁屏凭据。Rab 无法读取你的锁屏 PIN、图案、密码或生物识别数据。
+
+密码库在解锁 30 秒后、切到后台或切换标签时锁定。敏感界面禁止系统截图。密码库没有云同步、导出和恢复口令，卸载应用或系统重置密钥会失去访问能力。来源匹配、身份认证及失败保留策略见[使用指南](https://github.com/Ruobai-GIT/Rab/blob/v0.2.109/README.md#账号与密码)。
 
 用户脚本是油猴兼容子集，未集成官方 Tampermonkey，不支持完整 GM API、外部依赖、自动更新或 Chrome 扩展。脚本在网页环境执行，可以读取网页和你输入、填入的账号密码。请只授权已审查的可信脚本。脚本没有 Android 接口，也无法直接读取 Rab 加密密码库。
 
-普通标签与历史保存在本机。无痕标签停用插件、用户脚本及网页密码填入，需要系统 WebView 支持独立配置。关闭同一会话最后一个无痕标签后提交清理，已保存到系统下载目录的文件仍会保留。[了解隐私与权限](https://github.com/Ruobai-GIT/Rab/blob/v0.2.102/README.md#隐私和权限)
+普通标签与历史保存在本机。无痕标签停用插件、用户脚本及网页密码填入，需要系统 WebView 支持独立配置。关闭同一会话最后一个无痕标签后提交清理，已保存到系统下载目录的文件仍会保留。[了解隐私与权限](https://github.com/Ruobai-GIT/Rab/blob/v0.2.109/README.md#隐私和权限)
 
 ## 源码与验收
 
-本版源码见 [v0.2.102](https://github.com/Ruobai-GIT/Rab/tree/v0.2.102)，日常开发在 [feat/safari-ui](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)。main 的应用代码继续保留[早期技术验证基线](https://github.com/Ruobai-GIT/Rab/blob/61969b8b71216eb6c8f43d07cea7f224fb713150/README.md)，本次主页同步仅更新文档和截图。需要构建当前应用时请使用发布标签或开发分支。
+本版源码见 [v0.2.109](https://github.com/Ruobai-GIT/Rab/tree/v0.2.109)，日常开发在 [feat/safari-ui](https://github.com/Ruobai-GIT/Rab/tree/feat/safari-ui)。默认分支 main 的应用代码继续保留[早期技术验证基线](https://github.com/Ruobai-GIT/Rab/blob/61969b8b71216eb6c8f43d07cea7f224fb713150/README.md)，本次主页同步仅更新文档和截图。需要构建当前应用时请使用发布标签或开发分支。
 
-[常规验收](https://github.com/Ruobai-GIT/Rab/actions/runs/52785900812)与[覆盖升级复测](https://github.com/Ruobai-GIT/Rab/actions/runs/52787599855)均来自修订 <code>b8f4c6940b12a278aeddd31567fa564c2889c828</code>。GitHub Actions 完成 Rust 测试、Clippy、Android 构建，以及 API 29、35、36 模拟器回归。API 35 另验证真实系统身份确认、本机密码保存与填入、来源约束、更新、锁定、损坏文件及缺失密钥保留，并检查系统自动填充。覆盖升级从 0.2.85 安装测试数据，核对 UID 与普通 Cookie 保留。
+[常规验收](https://github.com/Ruobai-GIT/Rab/actions/runs/52910364740)与[覆盖升级复测](https://github.com/Ruobai-GIT/Rab/actions/runs/52911442228)均来自修订 <code>2eb1d014349461f12df1832310a8c8b94738a46e</code>。GitHub Actions 完成 Android 构建及 API 29、35、36 模拟器回归。0.2.109 在开启动画和关闭动画时各通过 376 次仪器测试，共 752 次。另有 35 项 Rust 测试与 Clippy 检查通过。0.2.85 用于核对 UID、普通 Cookie 和无痕隔离。另从 0.2.102 完成一次密码库覆盖升级测试，旧版写入和新版读回两个阶段单独计数。
 
-引导回归检查完整文字测量、唯一非空的无障碍文案与透明文字层的按钮触摸。切换起点、首采样与快速两次返回均有逐帧断言，快速返回使用语义操作。暂停 Compose 测试时钟时，重播恢复与连续点击检查在每次相关真实触摸后推进一个受控帧再读取语义。逐帧截图使用受控测试时间。
+两轮 API 35 测试均在系统验证界面取消一次，确认未写入密码库文件，再以临时锁屏 PIN 重试保存，用独立的密码库实例解锁并读回合成账号和密码。更新密码后，测试再次锁定并解锁密码库，确认读回更新后的密码。另检查来源匹配、填入、系统自动填充，以及密文损坏或密钥丢失时能否保留原文件。厂商的指纹或人脸识别未经过真机测试。
 
-API 35 另按正常速度记录冷启动与同进程重播。有效重播要求系统报告 `WARM`、进程不变、窗口重建，并在 Rab 窗口确认欢迎标题。至少要采到两帧，其中一帧须为普通绘制帧。样本是否有效见 `welcome-replay-check.txt`。截图和模拟器绘帧结果均不代表真机帧率。
+<details>
+<summary>查看动画、键盘与安装包的验收范围</summary>
+
+欢迎页按显示尺寸解码图标，切换步骤时复用文字布局。指针、罗盘和文字各自就位后，对应图层停止随开场时钟刷新。仪器测试在 201 个进度点检查说明文字的交接，在 API 35 的前进和中途返回样本中检查选色卡的可见范围。
+
+引导回归检查完整宽度布局、唯一非空的无障碍文案与透明文字层的按钮触摸。切换起点、首采样与快速两次返回均有逐帧断言，快速返回使用语义操作。暂停 Compose 测试时钟时，重播恢复与连续点击检查在每次相关真实触摸后推进一个受控帧再读取语义。逐帧截图使用受控测试时间。
+
+API 35 另按正常速度记录冷启动与同进程重播。有效重播要求系统报告 `WARM`、进程不变、窗口重建，并在 Rab 窗口确认欢迎标题。至少要采到两帧，其中一帧须为普通绘制帧。样本是否有效见 `welcome-replay-check.txt`。
+
+0.2.109 在云端 API 35 模拟器上使用 Lavapipe 软件渲染。系统将冷启动的 4 个已完成帧和重播的 9 个已完成帧全部判为卡顿。冷启动另有 1 帧缺少完成时间，未计入耗时统计。截图和模拟器绘帧结果均不代表真机帧率。
 
 有动画验收在键盘仍有正高度且正在收起时实际请求网页输入，检查系统接受请求及最终网页布局，并保留平台回调的完整高度采样。平台在取消或重新启动 IME 动画时可能报告零高度。本项不承诺平台的无缝反转动画。常规验收与无动画复测各检查生产共用键盘归属函数的 16 种输入组合，并保留普通输入、取消和返回布局检查。云端使用 x86_64 模拟器，ARM64 包已进行内容、签名和 16 KB 对齐核对，尚未进行 ARM64 真机测试。模拟器结果不能代表厂商语音、相机或真机帧率。
 
-参阅[引导动画审计](docs/audits/onboarding-motion.md)、[密码库与脚本审计](docs/audits/vault-userscripts-size.md)、[完整使用指南](https://github.com/Ruobai-GIT/Rab/blob/v0.2.102/README.md)与[GitHub Actions](https://github.com/Ruobai-GIT/Rab/actions?query=branch%3Afeat%2Fsafari-ui)。页面菜单等交互参考 [Mochi Compose](https://github.com/feice11/mochi-compose/tree/7f70c868ae0a85062b622bec7ca147b8de1c23d2)，使用项目现有 Compose 组件实现。
+</details>
+
+参阅[本版引导与密码保存审计](docs/audits/onboarding-motion.md)、[密码库与脚本早期审计](docs/audits/vault-userscripts-size.md)、[完整使用指南](https://github.com/Ruobai-GIT/Rab/blob/v0.2.109/README.md)与[GitHub Actions](https://github.com/Ruobai-GIT/Rab/actions?query=branch%3Afeat%2Fsafari-ui)。页面菜单等交互参考 [Mochi Compose](https://github.com/feice11/mochi-compose/tree/7f70c868ae0a85062b622bec7ca147b8de1c23d2)，使用项目现有 Compose 组件实现。
