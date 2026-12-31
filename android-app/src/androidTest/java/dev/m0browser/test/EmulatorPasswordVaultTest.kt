@@ -226,7 +226,15 @@ class EmulatorPasswordVaultTest {
             Thread.sleep(10_100)
             assertTrue(main { host.capturePassword() })
             rule.waitUntil(10_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isNotEmpty() }
-            rule.onNodeWithText("暂不保存").performClick()
+            val saved = file.readBytes()
+            rule.onNodeWithText("暂不保存").assertIsDisplayed().assertIsEnabled().performClick()
+            // The save prompt owns a separate Compose window. Let the test clock
+            // remove it before polling the activity focus on the system clock.
+            rule.waitUntil(10_000) {
+                rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isEmpty()
+            }
+            rule.waitForIdle()
+            assertArrayEquals("Dismissing the manual offer changed the vault", saved, file.readBytes())
             assertFalse(vault.isUnlocked)
             vault.prepareUnlock(); authenticate(); vault.unlock()
             val row = vault.summaries().single()
