@@ -118,7 +118,12 @@ internal fun Modifier.overviewPinch(
                                 // displayed position only once the new direction is unambiguous.
                                 val current = motion.progress.floatValue
                                 if (current != rest && motion.rebound != target) break
-                                base = if (opening) current else 1f - current
+                                val displayed = if (opening) current else 1f - current
+                                // Undo the soft endpoint before adding this gesture's pull.
+                                // Applying resistance twice would shrink a caught card
+                                // backwards as soon as the new fingers take ownership.
+                                base = if (displayed <= .84f) displayed else
+                                    .84f + .16f * (displayed - .84f) / (1f - displayed).coerceAtLeast(.0001f)
                                 initialPan = if (current == rest) Offset.Zero else motion.pan
                                 tracking = true
                                 owned = true

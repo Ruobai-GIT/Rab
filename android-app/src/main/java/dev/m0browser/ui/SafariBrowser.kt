@@ -240,7 +240,7 @@ private fun BrowserContent(
             // Never leave an outgoing private grid underneath a normal page (or vice versa).
             val sameGroup = session?.privateGroup == privateMode
             if (session != null && (state.showTabsPanel || sameGroup)) {
-                SafariTabOverview(state, model, prefs, sections, wallpaper, session, progress, onPrivatePreview)
+                SafariTabOverview(state, model, prefs, sections, wallpaper, session, progress, shrink, onPrivatePreview)
             }
             val otherCard = motion.spreadId != null && motion.spreadId != tab?.tabId
             val hidden = parked || (state.showTabsPanel && (!sameGroup || otherCard))
@@ -318,14 +318,8 @@ private fun BrowserContent(
                             }
                         }
                         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { reservedHeight.intValue = it.height }
-                            .navigationBarsPadding().imePadding().onSizeChanged { controlsHeight.intValue = it.height }
-                            .glassLayer {
-                                val hide = SafariMotion.hideControls(progress.value)
-                                alpha = 1f - hide
-                                translationY = 16.dp.toPx() * hide
-                                scaleX = 1f - .06f * hide
-                                scaleY = scaleX
-                            }, contentAlignment = Alignment.BottomCenter) {
+                            .navigationBarsPadding().imePadding().onSizeChanged { controlsHeight.intValue = it.height },
+                            contentAlignment = Alignment.BottomCenter) {
                             // A finishing IME can send one last composing update after Cancel or Go.
                             SafariAddressBar(state, draft, onDraft = { if (it == null) endEdit() else if (draft != null) draft = it },
                                 onSubmit = { text ->
@@ -363,7 +357,7 @@ private fun BrowserContent(
                                 onNew = { model.openNewTab(privateMode) }, onTabs = { model.toggleTabsPanel(true) },
                                 onBack = ::goBack, canGoBack = inLibrary || state.canGoBack,
                                 start = start, compact = compact, onExpand = { collapse.floatValue = 0f },
-                                editProgress = edit, compactProgress = shrink, controlsReady = controlsReady,
+                                editProgress = edit, compactProgress = shrink, controlsReady = controlsReady, overviewProgress = progress,
                                 addressTarget = Modifier.onGloballyPositioned {
                                     addressTarget.value = Rect(it.positionInRoot(), it.size.toSize())
                                 })

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.m0browser.BrowserUiState
@@ -79,6 +80,7 @@ internal fun SafariTabOverview(
     photo: ImageBitmap?,
     session: OverviewSession,
     progress: State<Float>,
+    compactProgress: State<Float>,
     onPrivatePreview: (Boolean) -> Unit,
 ) {
     val privateGroup = session.privateGroup
@@ -136,12 +138,15 @@ internal fun SafariTabOverview(
     SideEffect { session.canSpread = canSpread }
     SafariTheme(privateGroup) {
         val colors = MaterialTheme.colorScheme
-        Column(Modifier.fillMaxSize().background(colors.background).testTag("tab_overview")
+        val overviewAlpha = SafariMotion.showOverview(progress.value)
+        Column(Modifier.fillMaxSize().background(colors.background.copy(alpha = overviewAlpha)).testTag("tab_overview")
             .then(if (state.showTabsPanel && settled) Modifier else Modifier.clearAndSetSemantics { })
-            // Let the controls travel into the bottom inset without clipping the buttons and shadows.
-            .graphicsLayer { alpha = SafariMotion.showOverview(progress.value) }.safeDrawingPadding(),
+            .safeDrawingPadding(),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().graphicsLayer { translationY = -18.dp.toPx() * (1f - progress.value) }
+            Row(Modifier.fillMaxWidth().graphicsLayer {
+                alpha = overviewAlpha
+                translationY = -18.dp.toPx() * (1f - progress.value)
+            }
                 .padding(start = 21.dp, end = 12.dp, top = 8.dp, bottom = 2.dp).heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (privateGroup) "无痕浏览" else "标签页", fontSize = 28.sp, fontWeight = FontWeight.Bold,
@@ -153,7 +158,7 @@ internal fun SafariTabOverview(
                 }
             }
             BoxWithConstraints(Modifier.weight(1f).widthIn(max = 860.dp).fillMaxWidth().blockWhen(revealing).graphicsLayer {
-                alpha = reveal.value
+                alpha = reveal.value * overviewAlpha
                 translationX = (if (privateGroup) 16.dp else (-16).dp).toPx() * (1f - reveal.value)
             }, contentAlignment = Alignment.Center) {
                 if (tabs.isEmpty()) {
@@ -211,28 +216,23 @@ internal fun SafariTabOverview(
             }
             if (privateGroup && (state.pendingCleanupCount > 0 || state.statusMessage?.contains("无痕") == true)) {
                 Text(if (state.pendingCleanupCount > 0) state.privateStatusLabel else state.statusMessage.orEmpty(),
-                    Modifier.padding(horizontal = 18.dp), fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    Modifier.graphicsLayer { alpha = overviewAlpha }.padding(horizontal = 18.dp),
+                    fontSize = 13.sp, color = colors.onSurfaceVariant)
             }
-            SafariTheme(privateMode = false) {
-                Row(Modifier.widthIn(max = 580.dp).fillMaxWidth().graphicsLayer {
-                    translationY = 34.dp.toPx() * (1f - progress.value)
-                }.padding(horizontal = 16.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                        GlyphButton(SafariIcons.Plus, if (privateGroup) "新建无痕标签页" else "新建标签页",
-                            Modifier.glass(bottom = true).testTag("overview_add"), enabled = !privateGroup || state.privateSupported, size = 26.dp) { newTab() }
-                    }
-                    SegmentPicker(listOf("普通 (" + state.tabs.count { it.mode == 0u } + ")", "无痕"),
-                        if (privateGroup) 1 else 0, Modifier.weight(1f).glass(3.dp, bottom = true)) { if (canAct()) session.privateGroup = it == 1 }
-                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onPrimary) {
-                        GlyphButton(SafariIcons.Check, "完成", Modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
-                            .testTag("tabs_done"), size = 25.dp) {
-                            if (tabs.isEmpty() || tabs.any { it.isSelected }) dismiss()
-                            else select(tabs.last().tabId)
-                        }
-                    }
-                }
+            // Reserve the same track in the grid while its controls draw above the flying page.
+            BoxWithConstraints(Modifier.widthIn(max = 650.dp).fillMaxWidth()) {
+                val geometry = OverviewChrome.geometry(maxWidth.value, progress.value, compactProgress.value)
+                val height = maxOf(geometry.touchHeight, geometry.capsuleHeight, CompactTouchHeight.value)
+                Spacer(Modifier.fillMaxWidth().height((height + 2f * geometry.outer).dp))
             }
+        }
+        Box(Modifier.fillMaxSize().zIndex(1f).safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
+            SafariOverviewChrome(progress, compactProgress, privateGroup, state.tabs.count { it.mode == 0u },
+                state.privateSupported, settled && canAct(), onNew = { newTab() }, onGroup = { session.privateGroup = it },
+                onDone = {
+                    if (tabs.isEmpty() || tabs.any { it.isSelected }) dismiss()
+                    else select(tabs.last().tabId)
+                })
         }
         // Keep an unselected card a preview until release. A short spread must not
         // restore a discarded WebView, change the selected tab or visit another page.

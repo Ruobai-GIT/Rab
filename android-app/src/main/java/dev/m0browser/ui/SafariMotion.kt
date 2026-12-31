@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 internal object SafariMotion {
@@ -142,6 +141,18 @@ internal fun rememberBarCollapse(view: WebView?, page: String, enabled: Boolean,
     return fraction
 }
 
+private const val OverviewStiffness = 465f
+
+/** These bounds keep a critically damped flight inside the page and card endpoints.
+ * Preserve a release away from its destination so it can brake before returning. */
+@androidx.annotation.Keep
+internal fun overviewReleaseVelocity(progress: Float, velocity: Float): Float {
+    if (!progress.isFinite() || !velocity.isFinite()) return 0f
+    val position = progress.coerceIn(0f, 1f)
+    val omega = sqrt(OverviewStiffness)
+    return velocity.coerceIn(maxOf(-5f, -omega * position), minOf(5f, omega * (1f - position)))
+}
+
 /** All inputs drive the same page geometry. Gestures take over directly, then release
  * from the last displayed position and velocity. A cancelled spread never selects a tab. */
 @Stable
@@ -164,6 +175,7 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         private set
     private var speed = 0f
     private var fromGesture = false
+    private var animationVelocity = 0f
 
     fun begin(card: String? = null) {
         rebound = null
@@ -196,30 +208,34 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         val end = if (open) 1f else 0f
         val start = progress.floatValue
         val startPan = pan
-        val manual = fromGesture
+        // A button or Back can reverse an unfinished flight. Inherit the velocity
+        // of the last displayed frame, just as a release inherits the fingers.
+        val initialVelocity = overviewReleaseVelocity(start, if (fromGesture) speed else animationVelocity)
         fromGesture = false
         if (start != end) {
-            val stiffness = 465f
-            val spec = if (manual) spring<Float>(dampingRatio = 1f, stiffness = stiffness, visibilityThreshold = .001f)
-                else tween<Float>(if (open) SafariMotion.overviewMs else 295, easing = SafariMotion.travel)
-            // A critically damped spring crosses its target if the release is faster
-            // than omega * remaining distance. Don't hit the clamp and stop abruptly.
-            val limit = minOf(5f, sqrt(stiffness) * abs(end - start))
-            val velocity = if (manual && speed * (end - start) > 0f) speed.coerceIn(-limit, limit) else 0f
-            animate(start, end, initialVelocity = velocity, animationSpec = spec) { value, _ ->
+            val spec = spring<Float>(dampingRatio = 1f, stiffness = OverviewStiffness, visibilityThreshold = .001f)
+            var followDistance = (startPan * (4f * start * (1f - start))).getDistance()
+            animate(start, end, initialVelocity = initialVelocity, animationSpec = spec) { value, velocity ->
                 if (!dragging && generation == release) {
                     val t = value.coerceIn(0f, 1f)
                     progress.floatValue = t
+                    animationVelocity = velocity
                     // Cancel the growing half of the lift envelope. Once released the
                     // visible offset must only shrink, even on an early fast commit.
                     val attenuation = if (open) start / maxOf(t, .0001f)
                         else (1f - start) / maxOf(1f - t, .0001f)
-                    pan = startPan * attenuation.coerceIn(0f, 1f)
+                    val candidate = startPan * attenuation.coerceIn(0f, 1f)
+                    val distance = (candidate * (4f * t * (1f - t))).getDistance()
+                    // A release can briefly keep travelling away from its destination.
+                    // Keep the centroid offset from growing while the spring brakes.
+                    pan = if (distance > followDistance && distance > 0f) candidate * (followDistance / distance) else candidate
+                    followDistance = minOf(followDistance, distance)
                 }
             }
         }
         if (!dragging && generation == release) {
             progress.floatValue = end
+            animationVelocity = 0f
             pan = Offset.Zero
             spreadId = null
             rebound = null

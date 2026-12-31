@@ -82,6 +82,7 @@ internal fun SafariAddressBar(
     editProgress: State<Float>,
     compactProgress: State<Float>,
     controlsReady: Boolean,
+    overviewProgress: State<Float>,
     addressTarget: Modifier,
 ) = SafariTheme(privateMode = false) {
     val tab = state.selectedTab
@@ -93,47 +94,51 @@ internal fun SafariAddressBar(
     val url = tab?.confirmedUrl.orEmpty()
     val loading = tab?.loading == true
     val colors = MaterialTheme.colorScheme
-    val compression = compactProgress.value.coerceIn(0f, 1f)
+    val overview = overviewProgress.value.coerceIn(0f, 1f)
+    val browsing = overview == 0f && !state.showTabsPanel
+    val ready = controlsReady && browsing
+    val surfaceAlpha = 1f - OverviewChrome.blend(overview)
+    val contentAlpha = OverviewChrome.outgoingContent(overview)
     val editing = editProgress.value.coerceIn(0f, 1f)
-    val visible = (1f - compression / .72f).coerceIn(0f, 1f)
     val count = state.tabs.count { it.mode == tab?.mode }
     val press = remember { MutableInteractionSource() }
     val addressPress = remember { MutableInteractionSource() }
     BoxWithConstraints(Modifier.widthIn(max = 650.dp).fillMaxWidth().testTag("floating_bar")) {
-        val side = if (maxWidth >= 395.dp) 52.dp else 48.dp
-        val gap = if (maxWidth < 340.dp) 5.dp else 8.dp
-        val inset = if (maxWidth < 350.dp) 10.dp else (maxWidth * .075f).coerceAtMost(36.dp)
-        // Keep the domain centered as both button slots recede, even on a narrow phone.
-        val compactWidth = (maxWidth * .65f).coerceIn(164.dp, 308.dp)
-        val compactInset = ((maxWidth - compactWidth) / 2 - side - gap).coerceAtLeast(0.dp)
-        val restMargin = inset + (compactInset - inset) * compression
-        val margin = restMargin + (9.dp - restMargin) * editing
-        val height = side + (CompactAddressHeight - side) * compression
-        val buttonHeight = side + (CompactTouchHeight - side) * compression
-        val outer = CompactPadding + 5.dp * (1f - compression)
+        val geometry = OverviewChrome.geometry(maxWidth.value, overview, compactProgress.value)
+        val compression = geometry.compression
+        val visible = geometry.sideAlpha
+        val side = geometry.side.dp
+        val gap = geometry.gap.dp
+        val margin = geometry.inset.dp + (9.dp - geometry.inset.dp) * editing
+        val height = geometry.capsuleHeight.dp
+        val buttonHeight = geometry.touchHeight.dp
+        val outer = geometry.outer.dp
         val slot = Modifier.width(48.dp * (1f - compression)).height(height.coerceAtMost(48.dp))
-        val action = Modifier.blockWhen(!controlsReady).graphicsLayer {
+        val action = Modifier.blockWhen(!ready).graphicsLayer {
             alpha = visible * (1f - editing / ActionHandoff).coerceAtLeast(0f)
             scaleX = 1f - editing * .64f
             scaleY = scaleX
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = margin, vertical = outer),
+        Row(Modifier.fillMaxWidth().testTag("overview_browse_chrome").semantics {
+            this[OverviewChrome.Progress] = overview
+            this[OverviewChrome.SurfaceAlpha] = surfaceAlpha
+            this[OverviewChrome.ContentAlpha] = contentAlpha
+        }.blockWhen(!browsing).padding(horizontal = margin, vertical = outer),
             verticalAlignment = Alignment.CenterVertically) {
             // The two circles fade in place while the compact URL retains a 48 dp target.
             Box(Modifier.width((side + gap) * (1f - editing)).height(buttonHeight), contentAlignment = Alignment.CenterStart) {
                 if (visible > 0f && editing < 1f) {
-                    Box(Modifier.requiredSize(side).glassLayer {
-                        alpha = visible * (1f - editing / .7f).coerceAtLeast(0f)
-                        scaleX = 1f - .34f * compression - .24f * editing
-                        scaleY = scaleX
-                        translationY = 9.dp.toPx() * compression
-                    }.glass(bottom = true).blockWhen(!controlsReady), contentAlignment = Alignment.Center) {
-                        val back: @Composable () -> Unit = {
-                            GlyphButton(SafariIcons.Back, "后退", Modifier.testTag("back"), canGoBack, 23.dp, onBack)
+                    Box(Modifier.requiredSize(side).overviewSideLayer(geometry, editing)
+                        .blockWhen(!ready), contentAlignment = Alignment.Center) {
+                        Box(Modifier.matchParentSize().glassLayer { alpha = surfaceAlpha }.glass(bottom = true))
+                        Box(Modifier.graphicsLayer { alpha = contentAlpha }) {
+                            val back: @Composable () -> Unit = {
+                                GlyphButton(SafariIcons.Back, "后退", Modifier.testTag("back"), canGoBack && ready, 23.dp, onBack)
+                            }
+                            // Download history persists across launches. On a normal start page it
+                            // may use the inactive Back slot, but must never displace voice input.
+                            if (startHint) downloadAction(Modifier.size(48.dp), !canGoBack, back) else back()
                         }
-                        // Download history persists across launches. On a normal start page it
-                        // may use the inactive Back slot, but must never displace voice input.
-                        if (startHint) downloadAction(Modifier.size(48.dp), !canGoBack, back) else back()
                     }
                 }
             }
@@ -141,7 +146,7 @@ internal fun SafariAddressBar(
                 onClickLabel = "展开地址栏", role = Role.Button, onClick = onExpand) else Modifier
             Box(Modifier.weight(1f).heightIn(min = CompactTouchHeight).then(addressTarget).then(compactAction),
                 contentAlignment = Alignment.Center) {
-                AddressCapsule(addressPress, compact, compression, editing, height) {
+                AddressCapsule(addressPress, compact, compression, editing, height, surfaceAlpha, contentAlpha) {
                     // The grid belongs to the section picker. Keep the menu in the same place
                     // on start pages and documents, including the first frame of address editing.
                     if (startHint && editing < 1f) {
@@ -159,7 +164,7 @@ internal fun SafariAddressBar(
                                 size = 20.dp, onClick = onPageMenu)
                             else Spacer(slot)
                         }
-                        val tap = if (compact) Modifier else Modifier.blockWhen(!controlsReady).testTag("address_bar")
+                        val tap = if (compact) Modifier else Modifier.blockWhen(!ready).testTag("address_bar")
                             .clickable(addressPress, indication = null, onClickLabel = "编辑地址", role = Role.Button) {
                                 dictationKeyboard = false
                                 onEdit()
@@ -213,25 +218,22 @@ internal fun SafariAddressBar(
                 }
             }
             Spacer(Modifier.width(gap))
-            Box(Modifier.width(side).height(buttonHeight).glassLayer {
-                alpha = visible
-                scaleX = 1f - .34f * compression
-                scaleY = scaleX
-                translationY = 9.dp.toPx() * compression
-            }, contentAlignment = Alignment.Center) {
+            Box(Modifier.width(side).height(buttonHeight).overviewSideLayer(geometry), contentAlignment = Alignment.Center) {
                 if (visible > 0f) {
                     val cancel = draft != null
                     val label = if (cancel) "取消编辑" else if (privateMode) "$count 个无痕标签页" else "$count 个标签页"
-                    Box(Modifier.fillMaxSize().blockWhen(!cancel && !controlsReady)
+                    Box(Modifier.fillMaxSize().blockWhen(!cancel && !ready)
                         .then(when {
                             cancel -> Modifier.testTag("cancel_edit")
-                            controlsReady -> Modifier.testTag("tabs_button")
+                            ready -> Modifier.testTag("tabs_button")
                             else -> Modifier
                         }).semantics { contentDescription = label }
                         .combinedClickable(interactionSource = press, indication = null, role = Role.Button,
+                            enabled = browsing && (cancel || ready),
                             onLongClickLabel = if (cancel) null else "新建标签页", onLongClick = if (cancel) null else onNew,
                             onClick = { if (cancel) onDraft(null) else onTabs() }), contentAlignment = Alignment.Center) {
-                        Box(Modifier.matchParentSize().pressFeedback(press, .925f).glass(bottom = true))
+                        Box(Modifier.matchParentSize().pressFeedback(press, .925f)
+                            .glassLayer { alpha = surfaceAlpha }.glass(bottom = true))
                         // Replace the symbol at its smallest point. The two outlines never overlap.
                         val close = editing >= .5f
                         Icon(if (close) SafariIcons.Close else SafariIcons.Tabs, null,
@@ -240,7 +242,7 @@ internal fun SafariAddressBar(
                                 scaleX = .26f + .74f * distance
                                 scaleY = scaleX
                                 rotationZ = (if (close) 40f else -25f) * (1f - distance)
-                                alpha = .50f + .50f * distance
+                                alpha = (.50f + .50f * distance) * contentAlpha
                             })
                     }
                 }
@@ -252,13 +254,15 @@ internal fun SafariAddressBar(
 @Composable
 private fun AddressCapsule(
     press: MutableInteractionSource, compact: Boolean, compression: Float, editing: Float, height: Dp,
+    surfaceAlpha: Float, contentAlpha: Float,
     content: @Composable RowScope.() -> Unit,
 ) {
     // Keep the text and the full-size action targets stationary when the glass compresses.
     Box(Modifier.fillMaxWidth()) {
         Box(Modifier.matchParentSize().pressFeedback(press, if (compact) .962f else .976f)
+            .glassLayer { alpha = surfaceAlpha }
             .glass(4.dp - 1.5.dp * compression, editing, bottom = true).testTag("address_capsule"))
-        Row(Modifier.fillMaxWidth().heightIn(min = height).clip(CircleShape),
+        Row(Modifier.fillMaxWidth().heightIn(min = height).clip(CircleShape).graphicsLayer { alpha = contentAlpha },
             verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }

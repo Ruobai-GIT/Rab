@@ -125,6 +125,114 @@ class SafariUiTest {
         }
     }
 
+    private data class OverviewChromeLayer(
+        val bounds: Rect,
+        val progress: Float,
+        val surfaceAlpha: Float,
+        val contentAlpha: Float,
+    )
+
+    private data class OverviewChromeFrame(
+        val browse: OverviewChromeLayer,
+        val grid: OverviewChromeLayer?,
+        val address: Rect,
+        val overview: Rect?,
+        val browseHits: List<String>,
+        val gridHits: List<String>,
+    )
+
+    private fun overviewChromeFrame(): OverviewChromeFrame {
+        // Fetch both trees before reading any lazy configuration or layout coordinates.
+        val unmerged = rule.onAllNodes(SemanticsMatcher("all chrome diagnostics") { true }, true)
+            .fetchSemanticsNodes()
+        val merged = rule.onAllNodes(SemanticsMatcher("all chrome actions") { true })
+            .fetchSemanticsNodes()
+        return rule.runOnIdle {
+            fun tagged(tag: String) = unmerged.filter {
+                it.config.getOrElse(SemanticsProperties.TestTag) { "" } == tag
+            }.also { assertTrue("at most one diagnostic node tagged $tag", it.size <= 1) }.singleOrNull()
+            fun value(config: SemanticsConfiguration, name: String): Float = requireNotNull(
+                config.firstOrNull { it.key.name == name }?.value as? Float
+            ) { "missing $name" }
+            fun layer(tag: String): OverviewChromeLayer? = tagged(tag)?.let { node ->
+                OverviewChromeLayer(node.boundsInWindow,
+                    value(node.config, "OverviewChromeProgress"),
+                    value(node.config, "OverviewChromeSurfaceAlpha"),
+                    value(node.config, "OverviewChromeContentAlpha"))
+            }
+            fun hits(tags: Set<String>): List<String> = merged.mapNotNull { node ->
+                val config = node.config
+                val tag = config.getOrElse(SemanticsProperties.TestTag) { "" }
+                tag.takeIf { it in tags && !config.contains(SemanticsProperties.Disabled) &&
+                    (config.contains(SemanticsActions.OnClick) || config.contains(SemanticsActions.OnLongClick) ||
+                        config.contains(SemanticsActions.SetText) || config.contains(SemanticsActions.RequestFocus)) }
+            }.sorted()
+            OverviewChromeFrame(
+                browse = requireNotNull(layer("overview_browse_chrome")),
+                grid = layer("overview_grid_chrome"),
+                address = requireNotNull(tagged("address_capsule")).boundsInWindow,
+                overview = tagged("overview_chrome_capsule")?.boundsInWindow,
+                browseHits = hits(setOf("back", "tabs_button", "address_bar", "page_menu", "reload",
+                    "voice_search", "address_go", "cancel_edit")),
+                gridHits = hits(setOf("tabs_done", "overview_add")),
+            )
+        }
+    }
+
+    private fun assertOverviewChromeFrame(sample: OverviewChromeFrame, label: String) {
+        val browse = sample.browse
+        fun finiteBounds(bounds: Rect) {
+            assertTrue("$label finite nonempty bounds $bounds",
+                listOf(bounds.left, bounds.top, bounds.right, bounds.bottom).all { it.isFinite() } &&
+                    bounds.width > 0f && bounds.height > 0f)
+        }
+        fun layer(layer: OverviewChromeLayer) {
+            finiteBounds(layer.bounds)
+            assertTrue("$label finite progress and opacity $layer",
+                listOf(layer.progress, layer.surfaceAlpha, layer.contentAlpha).all { it.isFinite() && it in 0f..1f })
+        }
+        fun aligned(expected: Rect, actual: Rect) {
+            assertEquals("$label center x", expected.center.x, actual.center.x, 2f)
+            assertEquals("$label center y", expected.center.y, actual.center.y, 2f)
+            assertEquals("$label width", expected.width, actual.width, 2f)
+            assertEquals("$label height", expected.height, actual.height, 2f)
+        }
+        layer(browse)
+        finiteBounds(sample.address)
+        val moving = browse.progress > 0f && browse.progress < 1f
+        if (moving) {
+            assertTrue("$label both moving rows must be present", sample.grid != null && sample.overview != null)
+            assertTrue("$label browser actions still reachable ${sample.browseHits}", sample.browseHits.isEmpty())
+            assertTrue("$label overview actions still reachable ${sample.gridHits}", sample.gridHits.isEmpty())
+        }
+        sample.grid?.let { grid ->
+            layer(grid)
+            assertEquals("$label shared progress", browse.progress, grid.progress, .0001f)
+            assertEquals("$label complementary glass opacity", 1f, browse.surfaceAlpha + grid.surfaceAlpha, .001f)
+            assertTrue("$label browser and overview labels overlap",
+                browse.contentAlpha <= .001f || grid.contentAlpha <= .001f)
+            aligned(browse.bounds, grid.bounds)
+            val capsule = requireNotNull(sample.overview)
+            finiteBounds(capsule)
+            aligned(sample.address, capsule)
+        }
+    }
+
+    private fun overviewChromeCsv() = StringBuilder(
+        "direction,ms,browseProgress,gridProgress,browseLeft,browseTop,browseRight,browseBottom," +
+            "gridLeft,gridTop,gridRight,gridBottom,addressLeft,addressTop,addressRight,addressBottom," +
+            "overviewLeft,overviewTop,overviewRight,overviewBottom,browseSurfaceAlpha,gridSurfaceAlpha," +
+            "browseContentAlpha,gridContentAlpha,mergedBrowseHits,mergedGridHits\n")
+
+    private fun appendOverviewChromeCsv(csv: StringBuilder, direction: String, elapsed: Long, sample: OverviewChromeFrame) {
+        fun bounds(rect: Rect?): List<Any?> = listOf(rect?.left, rect?.top, rect?.right, rect?.bottom)
+        val values = listOf(direction, elapsed, sample.browse.progress, sample.grid?.progress) +
+            bounds(sample.browse.bounds) + bounds(sample.grid?.bounds) + bounds(sample.address) + bounds(sample.overview) +
+            listOf(sample.browse.surfaceAlpha, sample.grid?.surfaceAlpha, sample.browse.contentAlpha,
+                sample.grid?.contentAlpha, sample.browseHits.joinToString("|"), sample.gridHits.joinToString("|"))
+        csv.appendLine(values.joinToString(",") { it?.toString().orEmpty() })
+    }
+
     private fun assertAddressEditor(text: String) {
         withTaggedSemantics("address_bar") { config ->
             assertTrue("address editor must already be focused", config[SemanticsProperties.Focused])
@@ -828,27 +936,71 @@ class SafariUiTest {
         """.trimIndent())
         awaitDraw(view)
         frame("01-page")
-        rule.mainClock.autoAdvance = false
-        try {
-            rule.onNodeWithTag("tabs_button").performSemanticsAction(SemanticsActions.OnClick)
-            sampleFlight("02-enter", 1..7)
-            rule.waitForIdle()
-            rule.onNodeWithTag("tab_overview").assertExists()
-            if (ValueAnimator.areAnimatorsEnabled()) assertTrue(M0TestSupport.runOnMainSyncReturn { view.isShown })
-            sampleFlight("02-enter", 8..21)
-        } finally { rule.mainClock.autoAdvance = true }
+        rule.awaitAddressControl("tabs_button")
+        val ids = host.currentSnapshot().tabs.map { it.tabId }
+        val sequence = host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq
+        val animated = ValueAnimator.areAnimatorsEnabled()
+        val chrome = overviewChromeCsv()
+        fun sample(direction: String, elapsed: Long): OverviewChromeFrame {
+            val result = overviewChromeFrame()
+            appendOverviewChromeCsv(chrome, direction, elapsed, result)
+            File(reports, "motion-overview-chrome.csv").writeText(chrome.toString())
+            assertOverviewChromeFrame(result, "$direction at $elapsed ms")
+            return result
+        }
+        fun flight(tag: String, direction: String, target: Float) {
+            if (!animated) return click(tag)
+            rule.mainClock.autoAdvance = false
+            try {
+                val started = rule.mainClock.currentTime
+                sample(direction, 0L)
+                withTaggedSemantics(tag) { config ->
+                    assertTrue("$direction action accepted", config[SemanticsActions.OnClick].action?.invoke() == true)
+                }
+                var intermediate = 0
+                var last = if (target == 1f) 0f else 1f
+                var settled = false
+                for (index in 1..64) {
+                    rule.mainClock.advanceTimeByFrame()
+                    val elapsed = rule.mainClock.currentTime - started
+                    val current = sample(direction, elapsed).browse.progress
+                    assertTrue("$direction reverses at $elapsed ms: $last -> $current",
+                        if (target == 1f) current >= last - .001f else current <= last + .001f)
+                    if (current > 0f && current < 1f) {
+                        intermediate++
+                        assertTrue("$direction hid the live WebView before landing",
+                            M0TestSupport.runOnMainSyncReturn { view.isShown })
+                    }
+                    last = current
+                    frame("$direction-" + elapsed.toString().padStart(3, '0'))
+                    if (current == target) { settled = true; break }
+                }
+                assertTrue("$direction needs several measured intermediate frames", intermediate >= 3)
+                assertTrue("$direction did not reach $target within 64 frames", settled)
+            } finally {
+                rule.mainClock.autoAdvance = true
+            }
+        }
+        flight("tabs_button", "02-enter", 1f)
         rule.waitForIdle()
         assertFalse(M0TestSupport.runOnMainSyncReturn { view.isShown })
         rule.onNodeWithTag("preview_$tabId", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithTag("address_bar").assertDoesNotExist()
+        val parked = sample("grid-rest", 0L)
+        assertEquals(1f, parked.browse.progress, .0001f)
+        assertTrue(parked.browseHits.isEmpty())
+        assertTrue(parked.gridHits.containsAll(listOf("tabs_done", "overview_add")))
         frame("04-grid")
-        rule.mainClock.autoAdvance = false
-        try {
-            rule.onNodeWithTag("tab_card_$tabId").performSemanticsAction(SemanticsActions.OnClick)
-            sampleFlight("05-return", 1..20)
-        } finally { rule.mainClock.autoAdvance = true }
+        flight("tab_card_$tabId", "05-return", 0f)
         awaitPage(url)
+        val returned = sample("page-rest", 0L)
+        assertEquals(0f, returned.browse.progress, .0001f)
+        assertTrue(returned.gridHits.isEmpty())
+        assertTrue(returned.browseHits.containsAll(listOf("address_bar", "tabs_button")))
+        File(reports, "motion-overview-chrome.csv").writeText(chrome.toString())
         rule.onNodeWithTag("tab_overview").assertDoesNotExist()
+        assertEquals(ids, host.currentSnapshot().tabs.map { it.tabId })
+        assertEquals(sequence, host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq)
         assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView === view })
         frame("06-return")
         val pageHeight = M0TestSupport.runOnMainSyncReturn { view.height }
@@ -1118,17 +1270,82 @@ class SafariUiTest {
         assertEquals(survivors, host.currentSnapshot().tabs.map { it.tabId })
         click("tabs_done")
         awaitPage(url)
-        rule.mainClock.autoAdvance = false
+        val view = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(tabId)?.webView) }
+        val sequence = host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq
+        val animated = ValueAnimator.areAnimatorsEnabled()
+        val reversal = overviewChromeCsv()
+        fun sample(label: String, elapsed: Long): OverviewChromeFrame {
+            val result = overviewChromeFrame()
+            appendOverviewChromeCsv(reversal, label, elapsed, result)
+            assertOverviewChromeFrame(result, "$label at $elapsed ms")
+            return result
+        }
         try {
-            rule.onNodeWithTag("tabs_button").performSemanticsAction(SemanticsActions.OnClick)
-            rule.mainClock.advanceTimeBy(96)
-            rule.waitForIdle()
-            M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        } finally { rule.mainClock.autoAdvance = true }
+            if (animated) {
+                rule.mainClock.autoAdvance = false
+                try {
+                    withTaggedSemantics("tabs_button") { config ->
+                        assertTrue(config[SemanticsActions.OnClick].action?.invoke() == true)
+                    }
+                    val started = rule.mainClock.currentTime
+                    var previous = sample("reverse-enter", 0L)
+                    for (index in 1..6) {
+                        rule.mainClock.advanceTimeByFrame()
+                        previous = sample("reverse-enter", rule.mainClock.currentTime - started)
+                    }
+                    val beforeBack = previous
+                    assertTrue("Back must interrupt an active flight",
+                        beforeBack.browse.progress > .05f && beforeBack.browse.progress < .95f)
+                    M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
+                    val reversed = sample("back-delivered", rule.mainClock.currentTime - started)
+                    assertEquals("Back must retain the displayed progress",
+                        beforeBack.browse.progress, reversed.browse.progress, .001f)
+                    assertEquals("Back must retain the capsule center x",
+                        beforeBack.address.center.x, reversed.address.center.x, 1f)
+                    assertEquals("Back must retain the capsule center",
+                        beforeBack.address.center.y, reversed.address.center.y, 1f)
+                    assertEquals("Back must retain the capsule width",
+                        beforeBack.address.width, reversed.address.width, 1f)
+                    assertEquals("Back must retain the capsule height",
+                        beforeBack.address.height, reversed.address.height, 1f)
+                    previous = reversed
+                    var settled = false
+                    var movingFrames = 0
+                    for (index in 1..64) {
+                        rule.mainClock.advanceTimeByFrame()
+                        val elapsed = rule.mainClock.currentTime - started
+                        val current = sample("back-return", elapsed)
+                        val delta = current.browse.progress - previous.browse.progress
+                        assertTrue("Back discontinuity at $elapsed ms: $delta", kotlin.math.abs(delta) < .18f)
+                        // An initial clock frame can only start the new spring. Its first
+                        // moving frame may still continue forward while inherited velocity brakes.
+                        if (kotlin.math.abs(delta) > .00001f) movingFrames++
+                        if (movingFrames > 1) assertTrue("Back did not reverse after braking at $elapsed ms: $delta", delta <= .001f)
+                        assertEquals(survivors, host.currentSnapshot().tabs.map { it.tabId })
+                        assertEquals(tabId, host.currentSnapshot().selectedTabId)
+                        assertEquals(sequence, host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq)
+                        assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView === view })
+                        frame("64-back-" + elapsed.toString().padStart(3, '0'))
+                        previous = current
+                        if (current.browse.progress == 0f) { settled = true; break }
+                    }
+                    assertTrue("Back reversal did not reach the page", settled)
+                } finally { rule.mainClock.autoAdvance = true }
+            } else {
+                click("tabs_button")
+                M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
+            }
+        } finally {
+            if (animated) File(reports, "motion-overview-reversal.csv").writeText(reversal.toString())
+        }
         rule.waitForIdle()
         rule.onNodeWithTag("tab_overview").assertDoesNotExist()
         rule.onNodeWithTag("tabs_button").assertIsDisplayed()
         awaitPage(url)
+        assertEquals(survivors, host.currentSnapshot().tabs.map { it.tabId })
+        assertEquals(tabId, host.currentSnapshot().selectedTabId)
+        assertEquals(sequence, host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq)
+        assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView === view })
     }
 
     @Test
@@ -2468,6 +2685,66 @@ class SafariUiTest {
 
     @Test
     fun shortAddressDragReboundsAndUpwardSwipeKeepsTheLiveTab() {
+        // Resolve the kept release helper through its release-APK JVM entry point.
+        val release = Class.forName("dev.m0browser.ui.SafariMotionKt").getDeclaredMethod(
+            "overviewReleaseVelocity", java.lang.Float.TYPE, java.lang.Float.TYPE)
+        fun velocity(progress: Float, speed: Float) = release.invoke(null, progress, speed) as Float
+        for (invalid in listOf(Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY)) {
+            assertEquals(0f, velocity(invalid, 2f), 0f)
+            assertEquals(0f, velocity(.5f, invalid), 0f)
+        }
+        assertEquals("a release towards the page keeps its reverse velocity", -2f, velocity(.5f, -2f), 0f)
+        assertEquals("a release towards the grid keeps its reverse velocity", 2f, velocity(.5f, 2f), 0f)
+        assertEquals(0f, velocity(0f, -3f), 0f)
+        assertEquals(3f, velocity(0f, 3f), 0f)
+        assertEquals(0f, velocity(1f, 3f), 0f)
+        assertEquals(-3f, velocity(1f, -3f), 0f)
+        for (progress in listOf(-2f, 0f, .001f, .1f, .5f, .9f, .999f, 1f, 3f)) {
+            for (speed in listOf(-Float.MAX_VALUE, -20f, -2f, 0f, 2f, 20f, Float.MAX_VALUE)) {
+                val result = velocity(progress, speed)
+                val position = progress.coerceIn(0f, 1f)
+                val omega = kotlin.math.sqrt(465f)
+                assertTrue("bounded release at $progress with $speed returned $result",
+                    result.isFinite() && result in -5f..5f &&
+                        result >= -omega * position - .0001f && result <= omega * (1f - position) + .0001f)
+            }
+        }
+        val chromeClass = Class.forName("dev.m0browser.ui.OverviewChrome")
+        val chrome = chromeClass.getField("INSTANCE").get(null)
+        val geometry = chromeClass.getDeclaredMethod("geometry",
+            java.lang.Float.TYPE, java.lang.Float.TYPE, java.lang.Float.TYPE)
+        for (width in listOf(320f, 393f, 650f)) {
+            for (compact in listOf(0f, .5f, 1f)) {
+                var previousAlpha = -1f
+                var previousScale = -1f
+                var previousTranslation = 10f
+                for (progress in listOf(0f, .1f, .25f, .5f, .75f, .9f, 1f)) {
+                    val result = requireNotNull(geometry.invoke(chrome, width, progress, compact))
+                    fun property(name: String) = result.javaClass.getMethod(name).invoke(result) as Float
+                    val alpha = property("getSideAlpha")
+                    val scale = property("getSideScale")
+                    val translation = property("getSideTranslationY")
+                    val label = "side circles width=$width compact=$compact progress=$progress"
+                    assertTrue("$label finite shared appearance", alpha.isFinite() && scale.isFinite() && translation.isFinite())
+                    assertTrue("$label opacity", alpha in 0f..1f && alpha >= previousAlpha - .0001f)
+                    assertTrue("$label scale", scale in .6599f..1.0001f && scale >= previousScale - .0001f)
+                    assertTrue("$label translation", translation in 0f..9.0001f && translation <= previousTranslation + .0001f)
+                    if (compact == 0f || progress == 1f) {
+                        assertEquals(label, 1f, alpha, .0001f)
+                        assertEquals(label, 1f, scale, .0001f)
+                        assertEquals(label, 0f, translation, .0001f)
+                    }
+                    if (compact == 1f && progress == 0f) {
+                        assertEquals(label, 0f, alpha, .0001f)
+                        assertEquals(label, .66f, scale, .0001f)
+                        assertEquals(label, 9f, translation, .0001f)
+                    }
+                    previousAlpha = alpha
+                    previousScale = scale
+                    previousTranslation = translation
+                }
+            }
+        }
         val url = TestPages.BASE + "p9716.html"
         visit(url)
         rule.awaitAddressControl("tabs_button")
