@@ -177,6 +177,64 @@ jobs:
             artifacts/release-certs.txt
           retention-days: 14
 
+  # This independent emulator must never share state with the 0.2.85 Cookie test.
+  vault-upgrade:
+    if: github.repository == 'Ruobai-GIT/Rab' && github.ref == 'refs/heads/feat/safari-ui' && github.event_name == 'workflow_dispatch'
+    needs: build-release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: m0-apks
+          path: apks
+      - name: Check the published baseline and all three APK signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir baseline
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --connect-timeout 20 --max-time 120 \
+            https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.102/Rab-0.2.102-release.apk \
+            --output baseline/Rab-0.2.102-release.apk
+          echo '311b03ccc93f4222ae1e192f7cf6f1c05e13710f90ec6a34152b1f96079cfc19  baseline/Rab-0.2.102-release.apk' | sha256sum -c -
+          signer=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+          test -x "$signer"
+          for apk in baseline/Rab-0.2.102-release.apk apks/android-app-release.apk apks/android-app-release-androidTest.apk; do
+            proof=$("$signer" verify --verbose --print-certs "$apk")
+            grep -Fx 'Number of signers: 1' <<< "$proof"
+            grep -Fx 'Signer #1 certificate SHA-256 digest: 4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609' <<< "$proof"
+          done
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - name: Save a synthetic account in 0.2.102 and reopen it after an in-place update
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disk-size: 4096M
+          emulator-boot-timeout: 420
+          emulator-options: >-
+            -no-window -no-audio -no-snapshot -no-boot-anim -gpu lavapipe -accel on
+          disable-animations: true
+          script: bash scripts/run_vault_upgrade.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m0-vault-upgrade
+          path: test-results/vault-upgrade/result.txt
+          if-no-files-found: error
+          retention-days: 14
+
   emulator-tests:
     needs: build-release
     runs-on: ubuntu-latest

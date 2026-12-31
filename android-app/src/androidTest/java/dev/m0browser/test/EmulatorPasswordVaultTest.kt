@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
@@ -120,8 +121,90 @@ class EmulatorPasswordVaultTest {
         awaitRabWindow()
     }
 
+    private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+    // The same test APK runs against the old and new apps on a dedicated emulator.
+    // The runner compares UID and both digests across the in-place installation.
+    private fun vaultUpgrade(args: Bundle) {
+        check(!args.containsKey("vaultFixture")) { "Vault fixtures cannot run together" }
+        val phase = args.getString("vaultUpgradePhase")
+        require(phase == "seed" || phase == "verify")
+        val seed = phase == "seed"
+        val target = requireNotNull(args.getString("vaultUpgradeCode")?.toIntOrNull())
+        require(target > 20_107 && args.getString("vaultUpgradeCode") == target.toString())
+        val marker = requireNotNull(args.getString("vaultUpgradeId"))
+        require(marker.matches(Regex("[0-9a-f]{32}")))
+        check(android.os.Build.VERSION.SDK_INT == 35 && android.os.Build.HARDWARE.contains("ranchu"))
+        val context = M0TestSupport.context()
+        check(context.packageName == "dev.m0browser" && instrumentation.context.packageName == "dev.m0browser.test")
+        val uid = context.applicationInfo.uid
+        check(uid == android.os.Process.myUid())
+        @Suppress("DEPRECATION")
+        val code = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+        check(code == if (seed) 20_102L else target.toLong()) { "Unexpected installed vault fixture version" }
+
+        val file = File(context.noBackupFilesDir, "rab-passwords-v1.bin")
+        val alias = "rab.passwords.aes.v1"
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        fun noPendingWrite() = !File(file.path + ".bak").exists() && !File(file.path + ".new").exists()
+        fun ciphertext(): ByteArray {
+            check(noPendingWrite() && file.isFile && file.length() in 29L..2_097_152L && keys.containsAlias(alias)) {
+                "Expected the complete vault file and original key"
+            }
+            return file.readBytes()
+        }
+        // Check state before prepareUnlock() can create a key or AtomicFile can recover a backup.
+        val original = if (seed) {
+            check(noPendingWrite() && !file.exists() && !keys.containsAlias(alias)) { "Seed requires an empty vault" }
+            null
+        } else ciphertext()
+        val origin = "https://vault-upgrade.example.test"
+        val username = "test-user-$marker"
+        val password = "test-password-$marker"
+        val vault = RabPasswordVault(context)
+        check(!vault.isUnlocked && vault.hasSecureLock)
+        val ui = instrumentation.uiAutomation
+        val service = requireNotNull(ui.serviceInfo)
+        val flags = service.flags
+        val (fileHash, rowHash) = try {
+            service.flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+            ui.serviceInfo = service
+            M0TestSupport.waitUntil("vault upgrade activity ready", 30_000L) {
+                main { rule.activity.isRealBridgeReadyForTest() && rule.activity.hasWindowFocus() }
+            }
+            vault.prepareUnlock()
+            authenticate()
+            vault.unlock()
+            val written = if (seed) {
+                check(vault.summaries().isEmpty() && !file.exists() && noPendingWrite())
+                vault.save(origin, username, password)
+                ciphertext()
+            } else requireNotNull(original)
+            val row = vault.summaries().single()
+            check(row.id.isNotBlank() && row.origin == origin && row.username == username)
+            val entry = requireNotNull(vault.credential(row.id, origin))
+            check(entry.id == row.id && entry.origin == origin && entry.username == username && entry.password == password)
+            sha256(written) to sha256(row.id.toByteArray(Charsets.UTF_8))
+        } finally {
+            vault.lock()
+            service.flags = flags
+            ui.serviceInfo = service
+        }
+        check(!vault.isUnlocked && runCatching { vault.summaries() }.isFailure)
+        check(fileHash == sha256(ciphertext())) { "Reading the vault changed its ciphertext" }
+        instrumentation.sendStatus(0, Bundle().apply {
+            putString("rabVaultUpgrade", "phase=$phase code=$code uid=$uid ciphertext=$fileHash row=$rowHash " +
+                "authenticated=true read=true locked=true")
+        })
+    }
+
     @Test fun localVaultAuthenticatesEncryptsFillsAndPreservesDamagedData() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("vaultFixture") == "true")
+        val args = InstrumentationRegistry.getArguments()
+        if (args.containsKey("vaultUpgradePhase") || args.containsKey("vaultUpgradeCode") || args.containsKey("vaultUpgradeId")) {
+            return vaultUpgrade(args)
+        }
+        assumeTrue(args.getString("vaultFixture") == "true")
         check(android.os.Build.VERSION.SDK_INT == 35 && android.os.Build.HARDWARE.contains("ranchu"))
         val context = M0TestSupport.context()
         val file = File(context.noBackupFilesDir, "rab-passwords-v1.bin")
