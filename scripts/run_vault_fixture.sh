@@ -20,6 +20,8 @@ run_vault_fixture() (
   [[ "$FAILURES_COUNT" == "$failures_before" ]] || exit 1
   grep -q '^OK (1 test)' test-results/instrument-EmulatorPasswordVaultTest.log &&
     grep -q 'rabVault=auth=true encrypted=true metadataEncrypted=true fill=true originBound=true update=true locked=true tamperRetained=true missingKeyRetained=true' \
+      test-results/instrument-EmulatorPasswordVaultTest.log &&
+    grep -q 'rabVaultSave=credentialOnly=true cancelledCleanly=true retry=true reopened=true' \
       test-results/instrument-EmulatorPasswordVaultTest.log
 )
 

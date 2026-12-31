@@ -78,7 +78,7 @@ internal fun RabPasswords(state: BrowserUiState, model: BrowserViewModel) {
             Text("保存到 Rab", Modifier.weight(1f), fontSize = 16.sp)
             Switch(vaultEnabled, null, enabled = normal)
         }
-        SettingsNote("仅在本机加密保存，卸载后无法恢复。使用前需验证锁屏密码，切到后台或 30 秒后自动锁定。")
+        SettingsNote("仅在本机加密保存，卸载后无法恢复。请用锁屏 PIN、图案或密码验证。切到后台或 30 秒后自动锁定。")
         vault.error?.let { SettingsNote(it, Modifier.testTag("vault_error")) }
         if (vaultEnabled && normal) {
             SheetAction(if (vault.busy) "正在验证…" else if (vault.unlocked) "重新验证并刷新账号" else "解锁密码库",
@@ -156,8 +156,9 @@ internal fun RabPasswordSavePrompt(model: BrowserViewModel) {
         text = { Column {
             Text(offer.origin, fontWeight = FontWeight.Medium)
             Text(offer.username, maxLines = 3)
-            Text("保存到 Rab 本机密码库。同网站同账号将更新密码。")
-            vault.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Text("用锁屏 PIN、图案或密码验证后保存到本机。同一网站的同一账号将更新密码。")
+            vault.error?.let { Text(it, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("vault_save_error").semantics { liveRegion = LiveRegionMode.Polite }) }
         } },
         dismissButton = { TextButton(onClick = model::dismissPasswordOffer, enabled = !vault.busy) { Text("暂不保存") } },
         confirmButton = { TextButton(onClick = { model.savePassword(offer) }, enabled = !vault.busy,

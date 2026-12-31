@@ -2,6 +2,10 @@ package dev.m0browser.test
 
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyProperties
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebResourceResponse
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -17,6 +21,8 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 
 /** Invoked only with an explicit fixture argument on the disposable API 35 CI emulator. */
 @RunWith(AndroidJUnit4::class)
@@ -27,22 +33,52 @@ class EmulatorPasswordVaultTest {
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(
         instrumentation.uiAutomation.executeShellCommand(command)).bufferedReader().use { it.readText() }
 
-    private fun enterFixturePin() {
-        M0TestSupport.waitUntil("system credential entry", 15_000) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
-            if (root == null || root.packageName?.toString() !in setOf("com.android.settings", "com.android.systemui")) {
-                false
-            } else {
-                val entry = listOf("com.android.settings:id/password_entry", "com.android.systemui:id/pinEntry",
-                    "com.android.systemui:id/lockPassword").asSequence()
-                    .flatMap { root.findAccessibilityNodeInfosByViewId(it).asSequence() }
-                    .firstOrNull { it.isVisibleToUser && it.isEnabled }
-                entry?.let {
-                    if (!it.isFocused) it.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS)
-                    it.isFocused
-                } == true
-            }
+    private fun credentialEntry(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val ids = when (root.packageName?.toString()) {
+            "com.android.settings" -> listOf("com.android.settings:id/password_entry")
+            "com.android.systemui" -> listOf("com.android.systemui:id/pinEntry", "com.android.systemui:id/lockPassword")
+            else -> return null
         }
+        return ids.asSequence().flatMap { root.findAccessibilityNodeInfosByViewId(it).asSequence() }
+            .firstOrNull { it.isVisibleToUser && it.isEnabled }
+    }
+
+    private fun awaitCredentialWindow(): Int {
+        var windowId = -1
+        M0TestSupport.waitUntil("system credential entry", 15_000) {
+            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@waitUntil false
+            val entry = credentialEntry(root) ?: return@waitUntil false
+            if (!entry.isFocused) {
+                entry.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                return@waitUntil false
+            }
+            windowId = root.windowId
+            true
+        }
+        return windowId
+    }
+
+    private fun cancelFixtureAuthentication() {
+        val systemWindow = awaitCredentialWindow()
+        shell("input keyevent KEYCODE_BACK")
+        val firstBack = SystemClock.uptimeMillis()
+        var retried = false
+        val appPackage = M0TestSupport.context().packageName
+        M0TestSupport.waitUntil("return to Rab after cancelling verification", 15_000) {
+            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@waitUntil false
+            if (root.packageName?.toString() == appPackage) return@waitUntil true
+            // The IME can consume Back. Retry once, only in the same visible credential window.
+            if (!retried && SystemClock.uptimeMillis() - firstBack >= 3_000 &&
+                root.windowId == systemWindow && credentialEntry(root)?.isFocused == true) {
+                retried = true
+                shell("input keyevent KEYCODE_BACK")
+            }
+            false
+        }
+    }
+
+    private fun enterFixturePin() {
+        awaitCredentialWindow()
         shell("input text 624891")
         shell("input keyevent 66")
     }
@@ -60,10 +96,12 @@ class EmulatorPasswordVaultTest {
         check(android.os.Build.VERSION.SDK_INT == 35 && android.os.Build.HARDWARE.contains("ranchu"))
         val context = M0TestSupport.context()
         val file = File(context.noBackupFilesDir, "rab-passwords-v1.bin")
+        val vaultFiles = listOf(file, File(file.path + ".bak"), File(file.path + ".new"))
         val alias = "rab.passwords.aes.v1"
         val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        check(!file.exists() && !keys.containsAlias(alias)) { "Fixture requires an empty disposable vault" }
-        val vault = RabPasswordVault(context)
+        check(vaultFiles.none { it.exists() } && !keys.containsAlias(alias)) { "Fixture requires an empty disposable vault" }
+        // First accessed after saving, so verification uses a new instance independent of the UI's vault.
+        val vault by lazy { RabPasswordVault(context) }
         val previousUi = requireNotNull(instrumentation.uiAutomation.serviceInfo)
         instrumentation.uiAutomation.serviceInfo = requireNotNull(instrumentation.uiAutomation.serviceInfo).apply {
             flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
@@ -131,9 +169,26 @@ class EmulatorPasswordVaultTest {
             rule.waitUntil(10_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isNotEmpty() }
             assertTrue(main { rule.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 })
             rule.onNodeWithTag("vault_save_confirm").performClick()
+            cancelFixtureAuthentication()
+            rule.waitUntil(10_000) {
+                rule.onAllNodes(hasTestTag("vault_save_confirm") and isEnabled()).fetchSemanticsNodes().size == 1
+            }
+            rule.onNodeWithTag("vault_save_prompt").assertIsDisplayed()
+            rule.onNodeWithTag("vault_save_error").assertIsDisplayed().assertTextContains("尚未保存", substring = true)
+            assertTrue(main { rule.activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0 })
+            assertTrue("Cancelled save must not write vault data", vaultFiles.none { it.exists() })
+            rule.onNodeWithTag("vault_save_confirm").assertIsEnabled().performClick()
             enterFixturePin()
-            rule.waitUntil(20_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isEmpty() }
+            rule.waitUntil(20_000) {
+                file.isFile && file.length() > 0 && rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isEmpty()
+            }
             assertTrue(file.isFile)
+            val key = keys.getKey(alias, null) as SecretKey
+            val info = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
+                .getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            assertTrue(info.isUserAuthenticationRequired)
+            assertEquals(KeyProperties.AUTH_DEVICE_CREDENTIAL, info.userAuthenticationType)
+            assertEquals(256, info.keySize)
             val encoded = file.readBytes().toString(Charsets.ISO_8859_1)
             assertFalse(encoded.contains("rab-fixture-secret"))
             assertFalse(encoded.contains("rab-fixture-account"))
@@ -143,11 +198,14 @@ class EmulatorPasswordVaultTest {
             assertTrue(main { host.capturePassword() })
             rule.waitUntil(10_000) { rule.onAllNodesWithTag("vault_save_prompt").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("暂不保存").performClick()
+            assertFalse(vault.isUnlocked)
             vault.prepareUnlock(); authenticate(); vault.unlock()
             val row = vault.summaries().single()
+            assertEquals(TestPages.ORIGIN, row.origin)
             assertEquals("rab-fixture-account", row.username)
             assertNull(vault.credential(row.id, "https://other.example.test"))
             val credential = requireNotNull(vault.credential(row.id, TestPages.ORIGIN))
+            assertTrue("New vault instance must recover the saved fixture", credential.password == "rab-fixture-secret")
             main { host.getViewInstance(tab)!!.webView.evaluateJavascript("document.getElementById('user').value='';document.getElementById('pass').value='';", null) }
             assertTrue(main { host.fillPassword(credential) })
             M0TestSupport.waitForJsTrue(host, tab,
@@ -173,6 +231,8 @@ class EmulatorPasswordVaultTest {
             keys.deleteEntry(alias)
             assertTrue(runCatching { RabPasswordVault(context).prepareUnlock() }.isFailure)
             assertArrayEquals(retained, file.readBytes())
+            instrumentation.sendStatus(0, Bundle().apply { putString("rabVaultSave",
+                "credentialOnly=true cancelledCleanly=true retry=true reopened=true") })
             instrumentation.sendStatus(0, Bundle().apply { putString("rabVault",
                 "auth=true encrypted=true metadataEncrypted=true fill=true originBound=true update=true locked=true tamperRetained=true missingKeyRetained=true") })
         } finally {
@@ -180,7 +240,7 @@ class EmulatorPasswordVaultTest {
             instrumentation.uiAutomation.serviceInfo = previousUi
             TestPages.setTestResponseOverrideForInstrumentation(null)
             // The precondition above ensures these are solely this fixture's files and key.
-            file.delete(); File(file.path + ".bak").delete(); File(file.path + ".new").delete()
+            vaultFiles.forEach { it.delete() }
             if (keys.containsAlias(alias)) keys.deleteEntry(alias)
             main { host.setVaultEnabled(beforeVault); host.setAutofillEnabled(beforeForms); host.closeTab(tab) }
         }

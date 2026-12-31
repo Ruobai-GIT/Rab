@@ -25,6 +25,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
 import dev.m0browser.ui.RabIntro
+import dev.m0browser.ui.welcomeCaptionPosition
 import dev.m0browser.ui.welcomeTextAlpha
 import org.json.JSONArray
 import org.json.JSONObject
@@ -214,6 +215,37 @@ class RabWelcomeTest {
             previousPalette = palette
         }
     }
+    private fun checkCaptionHandoff() {
+        var previous = 0f
+        for (i in 0..200) {
+            val position = i / 100f
+            val caption = welcomeCaptionPosition(position)
+            val sample = "position=$position caption=$caption"
+            assertTrue("Caption ran ahead or reversed $sample", caption in previous..position)
+            assertTrue("Caption was left behind $sample", position - caption <= .126f)
+            if (i % 100 == 0) assertEquals("Caption missed a stop $sample", position, caption, .0001f)
+            val amount = 1f - kotlin.math.abs(1f - caption)
+            val outer = welcomeTextAlpha(amount, false)
+            val palette = welcomeTextAlpha(amount, true)
+            assertTrue("Overlapping captions $sample", minOf(outer, palette) <= .08f)
+            assertTrue("Both captions disappeared $sample", maxOf(outer, palette) >= .05f)
+            if (i % 100 == 50) {
+                assertTrue("Caption faded at the same time as heading $sample", maxOf(outer, palette) > .4f)
+            }
+            previous = caption
+        }
+    }
+    private fun checkPaletteFrame(sample: String) {
+        // The portrait capture fixture fits the entire card at rest. The scroll
+        // viewport must also contain its custom-colour row throughout each turn.
+        if (!capture) return
+        val viewport = node("welcome_viewport").fetchSemanticsNode().boundsInRoot
+        val card = rule.onNodeWithTag("welcome_palette", useUnmergedTree = true).fetchSemanticsNode()
+        val bounds = card.boundsInRoot
+        val message = "Palette cropped at $sample: card=$bounds size=" + card.size + " viewport=$viewport"
+        assertTrue(message, bounds.height > 1f && bounds.top >= viewport.top - 1f && bounds.bottom <= viewport.bottom + 1f)
+        assertEquals(message, card.size.height.toFloat(), bounds.height, 1f)
+    }
     private fun checkStepAnnouncement(sample: String) {
         val title = singleAnnouncement("welcome_title")
         val expected = when (title) {
@@ -280,6 +312,7 @@ class RabWelcomeTest {
                 checkWholeText()
                 checkActionTurn()
                 checkStepAnnouncement("role return $ms")
+                if (ms <= 224) checkPaletteFrame("role return $ms")
                 assertEquals("Back moved the action hit area at $ms", hitArea, action().fetchSemanticsNode().boundsInRoot)
                 if (ms == 96) {
                     node("welcome_next").assertTextEquals("继续")
@@ -344,6 +377,7 @@ class RabWelcomeTest {
                     checkWholeText()
                     if (phase == "05-role") checkActionTurn()
                     checkStepAnnouncement("$phase $t")
+                    if (t in 64..224) checkPaletteFrame("$phase $t")
                 }
                 if (replayFrames != null) {
                     val clockElapsedMs = rule.mainClock.currentTime - clockStartedAtMs
@@ -402,6 +436,7 @@ class RabWelcomeTest {
                 rule.mainClock.advanceTimeBy(32)
                 checkWholeText()
                 checkStepAnnouncement("palette return $ms")
+                if (ms <= 160) checkPaletteFrame("palette return $ms")
                 assertEquals("Back moved the action hit area at $ms", hitArea, action().fetchSemanticsNode().boundsInRoot)
                 val width = logoWidth()
                 // The first sample includes the tap and braking from the
@@ -588,6 +623,7 @@ class RabWelcomeTest {
     @Test fun firstRunThemeRoleSkipAndMenuReplay() {
         ready()
         checkTextHandoff()
+        checkCaptionHandoff()
         val manager = requireNotNull(app.getSystemService(RoleManager::class.java))
         val held = manager.isRoleHeld(RoleManager.ROLE_BROWSER)
         val original = rule.runOnIdle { rule.activity.hostForTest().currentSnapshot().selectedTabId }

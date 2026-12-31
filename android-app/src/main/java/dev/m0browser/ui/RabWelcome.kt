@@ -47,7 +47,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -169,8 +168,10 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
                 advance = { if (step < 2) step++ }, finish = finish)
         }
         val scroll = rememberScrollState()
-        val body: @Composable () -> Unit = {
-            WelcomeBody(step, compact, rgb, choose, customize, intro.asState(), position, role, scroll)
+        val body: @Composable (Modifier, Boolean) -> Unit = { modifier, includeLogo ->
+            WelcomeBody(step, compact, rgb, choose, customize, intro.asState(), position, role, scroll, modifier) {
+                if (includeLogo) WelcomeLogo(hero, intro.asState(), position, depart, accent, anchor)
+            }
         }
         if (wide) {
             Row(safe, verticalAlignment = Alignment.CenterVertically,
@@ -180,21 +181,14 @@ internal fun RabWelcome(role: RabBrowserRole, rgb: Int, choose: (Int) -> Unit, c
                     WelcomeNavigation(step, ::back, finish, Modifier.align(Alignment.TopCenter))
                 }
                 Column(Modifier.weight(.58f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        body()
-                    }
+                    body(Modifier.weight(1f), false)
                     controls()
                 }
             }
         } else {
             Column(safe, horizontalAlignment = Alignment.CenterHorizontally) {
                 WelcomeNavigation(step, ::back, finish)
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    WelcomeLogo(hero, intro.asState(), position, depart, accent, anchor)
-                    body()
-                }
+                body(Modifier.weight(1f), true)
                 controls()
             }
         }
@@ -260,7 +254,13 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
         val near = 1f - ease(ms, RabIntro.PullbackStart, RabIntro.PullbackEnd)
         val settle = ease(ms, RabIntro.SettleStart, RabIntro.SettlePeak) -
             ease(ms, RabIntro.SettlePeak, RabIntro.SettleEnd)
-        translationY = size.height * .16f * near
+        // A small counter-movement keeps the needle in focus around the rim.
+        // Move the whole assembly so the printed and live arrows stay aligned.
+        val follow = .075f * ease(ms, RabIntro.PullbackStart, RabIntro.TiltStart) *
+            (1f - ease(ms, RabIntro.SweepRelease, RabIntro.TiltEnd))
+        val focus = if (follow > 0f) RabIntro.point(ms) * (follow * size.minDimension) else Offset.Zero
+        translationX = -focus.x
+        translationY = size.height * .16f * near - focus.y
         scaleX = (1f + RabIntro.PullbackZoom * near + .008f * settle - .14f * ease(depart.value, 0f, .32f)) *
             (1f - .06f * paletteAmount(position.value))
         scaleY = scaleX
@@ -271,6 +271,15 @@ private fun WelcomeLogo(hero: Dp, intro: State<Float>, position: State<Float>, d
 }
 
 private fun paletteAmount(position: Float) = (1f - abs(position - 1f)).coerceIn(0f, 1f)
+
+/** Let the caption trail the heading a little in each forward turn. Its
+ * position and velocity rejoin the same spring at every stop, even on Back. */
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun welcomeCaptionPosition(position: Float): Float {
+    val distance = kotlin.math.abs(position - 1f).coerceIn(0f, 1f)
+    val middle = distance * (1f - distance)
+    return position - 2f * middle * middle
+}
 
 /** Reflect the same smoothstep for both labels. Only the faint ends overlap
  * (6.7% each at the midpoint), so there is no blank frame or double headline. */
@@ -284,7 +293,7 @@ internal inline fun welcomeTextAlpha(paletteFraction: Float, paletteLabel: Boole
 /** Reserve the taller label's full height. Driving both layers from the
  * current palette fraction makes a mid-turn Back retrace the same handoff. */
 @Composable
-private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifier,
+private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifier, caption: Boolean = false,
     text: @Composable (Int) -> Unit) {
     val outer by remember(position) { derivedStateOf { if (position.value > 1f) 2 else 0 } }
     val announceOuter by remember(position, step) {
@@ -306,19 +315,23 @@ private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifie
     }) { slots, bounds ->
         val upper = slots[0].measure(bounds)
         val lower = slots[1].measure(bounds)
-        val height = maxOf(upper.height, lower.height)
-        val distance = 6.dp.toPx()
+        // Keep the two-line slot even if Rab is already the default and both
+        // captions on the far side of the turn fit on a single line.
+        val height = maxOf(upper.height, lower.height, if (caption) 48.sp.roundToPx() else 0)
+        val distance = if (caption) 4.dp.toPx() else 6.dp.toPx()
+        fun opacity(paletteLabel: Boolean): Float {
+            val p = position.value
+            return welcomeTextAlpha(paletteAmount(if (caption) welcomeCaptionPosition(p) else p), paletteLabel)
+        }
         layout(bounds.maxWidth, height) {
             // A change in opacity or offset does not change either text layout.
             upper.placeWithLayer(0, (height - upper.height) / 2) {
-                val opacity = welcomeTextAlpha(paletteAmount(position.value), paletteLabel = false)
-                translationY = -distance * (1f - opacity)
-                alpha = opacity
+                alpha = opacity(paletteLabel = false)
+                translationY = -distance * (1f - alpha)
             }
             lower.placeWithLayer(0, (height - lower.height) / 2) {
-                val opacity = welcomeTextAlpha(paletteAmount(position.value), paletteLabel = true)
-                translationY = distance * (1f - opacity)
-                alpha = opacity
+                alpha = opacity(paletteLabel = true)
+                translationY = distance * (1f - alpha)
             }
         }
     }
@@ -326,9 +339,63 @@ private fun WelcomeTextBand(step: Int, position: State<Float>, modifier: Modifie
 
 @Composable
 private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> Unit, customize: () -> Unit,
-    intro: State<Float>, position: State<Float>, role: RabBrowserRole, scroll: ScrollState) {
-    val colors = MaterialTheme.colorScheme
+    intro: State<Float>, position: State<Float>, role: RabBrowserRole, scroll: ScrollState, modifier: Modifier,
+    logo: @Composable () -> Unit) {
     val padding = if (compact) 5.dp else 12.dp
+    val gap = if (compact) 2.dp else 10.dp
+    val bleed = 16.dp
+    val shown by remember(position) { derivedStateOf { paletteAmount(position.value) > 0f } }
+    val ready by remember(position) { derivedStateOf { abs(position.value - 1f) <= RabIntro.StepTolerance } }
+    Layout(modifier = modifier.fillMaxWidth().testTag("welcome_viewport").verticalScroll(scroll), content = {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            logo()
+            WelcomeCopy(step, compact, intro, position, role, padding)
+        }
+        if (step == 1 || shown) {
+            // The outer margin is part of the fading layer, not the touch target.
+            RabPalette(rgb, choose, customize, Modifier.padding(bleed).widthIn(max = 382.dp)
+                .testTag("welcome_palette").blockWhen(step != 1 || !ready)
+                .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true),
+                customViewportHeight = if (step == 1 && ready) scroll.viewportSize else 0)
+        }
+    }) { slots, limits ->
+        val header = slots[0].measure(limits.copy(minHeight = 0))
+        val outset = bleed.roundToPx()
+        val card = slots.getOrNull(1)?.measure(limits.copy(minWidth = 0, minHeight = 0,
+            maxWidth = limits.maxWidth + outset * 2))
+        val extra = if (card == null) 0 else card.height - outset * 2 + gap.roundToPx()
+        // The weighted scroll viewport supplies the minimum height. Centre each
+        // resting pose independently. Only overflow needs a changing scroll range.
+        val room = (limits.minHeight - header.height).coerceAtLeast(0)
+        val closed = room / 2
+        val open = ((room - extra) / 2).coerceAtLeast(0)
+        val height = if (extra <= room) maxOf(header.height, limits.minHeight) else
+            maxOf(limits.minHeight, header.height + (extra * paletteAmount(position.value)).roundToInt())
+        val bottom = padding.roundToPx()
+        val travel = (open + bottom - 10.dp.toPx()).coerceIn(0f, 14.dp.toPx())
+        val clearance = (bottom + gap.roundToPx()).toFloat().coerceAtLeast(1f)
+        layout(limits.maxWidth, height) {
+            val t = paletteAmount(position.value)
+            val remaining = (closed - open) * (1f - t) * (1f - .5f * t)
+            header.place(0, open + remaining.roundToInt())
+            if (card != null) {
+                // Never push the card through the viewport edge. Hold its lower
+                // corners inside the frame and reveal it as the last line clears.
+                val slide = travel * (1f - ease(t, .36f, .94f))
+                val reveal = ease(t, .34f, .9f) * (1f - ease(remaining - slide, 0f, clearance))
+                card.placeWithLayer((limits.maxWidth - card.width) / 2, open + header.height - bottom - outset) {
+                    translationY = slide
+                    alpha = reveal
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeCopy(step: Int, compact: Boolean, intro: State<Float>, position: State<Float>,
+    role: RabBrowserRole, padding: Dp) {
+    val colors = MaterialTheme.colorScheme
     val titleClock by intro.introWindow(RabIntro.TitleStart, RabIntro.TitleEnd)
     val subtitleClock by intro.introWindow(RabIntro.SubtitleStart, RabIntro.SubtitleEnd)
     Column(Modifier.fillMaxWidth().padding(vertical = padding), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -352,7 +419,7 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
             val t = ease(subtitleClock, RabIntro.SubtitleStart, RabIntro.SubtitleEnd)
             alpha = t
             translationY = 12.dp.toPx() * (1f - t)
-        }) { page ->
+        }, caption = true) { page ->
             val subtitle = when (page) {
                 0 -> "轻点地址栏，开始探索。\n双指捏拢，查看所有标签页。"
                 1 -> "以后也可以在“更多”里更改。"
@@ -364,24 +431,6 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
             }
             Text(subtitle, Modifier.fillMaxWidth().testTag("welcome_subtitle"), color = colors.onSurfaceVariant,
                 fontSize = 16.sp, lineHeight = 24.sp, textAlign = TextAlign.Center)
-        }
-        val shown by remember(position) { derivedStateOf { paletteAmount(position.value) > 0f } }
-        val ready by remember(position) { derivedStateOf { abs(position.value - 1f) <= RabIntro.StepTolerance } }
-        if (step == 1 || shown) {
-            // Measure the card at its final size. Changing only the allocated
-            // space keeps the swatches round and the shadow clear of the crop.
-            RabPalette(rgb, choose, customize, Modifier.widthIn(max = 382.dp).blockWhen(step != 1 || !ready)
-                .layout { measurable, constraints ->
-                    val card = measurable.measure(constraints)
-                    val height = (card.height * paletteAmount(position.value)).roundToInt()
-                    layout(card.width, height) { if (height > 0) card.place(0, 0) }
-                }.glassLayer {
-                    val t = paletteAmount(position.value)
-                    alpha = ease(t, .08f, .93f)
-                    translationY = (1f - t) * 12.dp.toPx()
-                }.padding(top = if (compact) 2.dp else 10.dp)
-                .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true),
-                customViewportHeight = if (step == 1 && ready) scroll.viewportSize else 0)
         }
     }
 }
@@ -470,12 +519,15 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
                     fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             }
         }
-        val later = animateFloatAsState(if (ask) 1f else 0f,
-            tween(if (ask) 190 else 110, delayMillis = if (ask) 115 else 0), label = "skip default browser")
+        // Follow the same turn back immediately, without a delayed fade that
+        // can keep appearing after an interrupted role request.
+        val showLater by remember(position) { derivedStateOf { position.value > 1.64f } }
         Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 56.dp), contentAlignment = Alignment.Center) {
-            if (ask || later.value > 0f) TextButton(onClick = { if (available && ready && !role.pending) finish() },
+            if (canAsk && (ask || showLater)) TextButton(onClick = { if (available && ready && !role.pending) finish() },
                 enabled = available && ready && !role.pending,
-                modifier = Modifier.blockWhen(!ask).graphicsLayer { alpha = later.value }.testTag("welcome_later")) {
+                modifier = Modifier.blockWhen(!ask).graphicsLayer {
+                    alpha = ease(position.value, 1.64f, 1.98f)
+                }.testTag("welcome_later")) {
                 Text("暂不设置，开始浏览", color = colors.onSurfaceVariant, fontSize = 15.sp)
             }
         }
@@ -488,6 +540,12 @@ private fun WelcomeActions(step: Int, role: RabBrowserRole, accent: State<Color>
 private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State<Color>) {
     val tiltClock by intro.introWindow(RabIntro.TiltStart, RabIntro.TiltEnd)
     val dialClock by intro.introWindow(RabIntro.DialStart, RabIntro.PulseEnd)
+    val ticks = remember {
+        Array(60) { i ->
+            val a = i * 6.2831855f / 60f
+            Offset(sin(a), cos(a))
+        }
+    }
     Box(Modifier.fillMaxSize().graphicsLayer {
         val flat = RabIntro.tilt(tiltClock)
         rotationX = RabIntro.Pitch * flat
@@ -506,10 +564,6 @@ private fun CompassDial(intro: State<Float>, position: State<Float>, tint: State
         val ridge = Stroke(1.55.dp.toPx(), cap = StrokeCap.Round)
         val origin = Offset(size.width * .5f - r, size.height * .5f - r)
         val bounds = Size(r * 2f, r * 2f)
-        val ticks = Array(60) { i ->
-            val a = i * 6.2831855f / 60f
-            Offset(sin(a), cos(a))
-        }
         onDrawBehind {
             val ms = dialClock
             val reveal = ease(ms, RabIntro.DialStart, RabIntro.DialEnd)

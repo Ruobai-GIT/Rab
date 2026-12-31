@@ -16,6 +16,7 @@ import dev.m0browser.browser.RabPasswordVault
 import dev.m0browser.browser.RabPasswordOffer
 import dev.m0browser.browser.RabCredential
 import dev.m0browser.browser.RabCredentialSummary
+import dev.m0browser.browser.vaultFailureMessage
 import dev.m0browser.browser.webOrigin
 import dev.m0browser.browser.reconcileAfterClearData
 import dev.m0browser.browser.core.BookmarkDto
@@ -51,7 +52,8 @@ class DownloadOffer(val binding: ViewBindingDto, val request: DownloadRequest) {
 data class ReadingEntry(val url: String, val title: String, val added: Long)
 
 data class RabVaultUi(val entries: List<RabCredentialSummary> = emptyList(), val unlocked: Boolean = false,
-    val busy: Boolean = false, val secret: RabCredential? = null, val offer: RabPasswordOffer? = null, val error: String? = null)
+    val busy: Boolean = false, val secret: RabCredential? = null, val offer: RabPasswordOffer? = null,
+    val error: String? = null, val notice: String? = null)
 
 enum class BrowserPanel { Page, Start, Library, Downloads, Identity, Scanner, Palette, Welcome, Passwords, Extensions }
 
@@ -126,6 +128,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     val vaultUi: StateFlow<RabVaultUi> = _vaultUi
     @Volatile private var vaultGeneration = 0L
     private var vaultTimeout: Job? = null
+    private var offerTimeout: Job? = null
     internal val vaultEnabled get() = host?.vaultEnabled == true
     internal val sensitivePasswords get() = uiState.value.panel == BrowserPanel.Passwords ||
         vaultUi.value.offer != null || vaultUi.value.secret != null || vaultUi.value.busy
@@ -141,6 +144,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         vaultGeneration++
         appRef.pendingActivity?.cancelPasswordAuthentication()
         vaultTimeout?.cancel()
+        offerTimeout?.cancel()
         vault.lock()
         _vaultUi.value = RabVaultUi()
         passwordProtection()
@@ -155,8 +159,24 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     internal fun dismissPasswordOffer() {
         if (vaultUi.value.busy) { lockVault(); return }
-        _vaultUi.value = _vaultUi.value.copy(offer = null)
+        offerTimeout?.cancel()
+        _vaultUi.value = _vaultUi.value.copy(offer = null, error = null)
         passwordProtection()
+    }
+
+    // WebView progress updates must not erase the outcome of an explicit Save action.
+    private fun finishPasswordOffer(message: String) {
+        lockVault()
+        _vaultUi.value = RabVaultUi(notice = message)
+        vaultTimeout = viewModelScope.launch {
+            kotlinx.coroutines.delay(3_500)
+            _vaultUi.value = _vaultUi.value.copy(notice = null)
+        }
+    }
+
+    private fun cancelStaleOffer(offer: RabPasswordOffer) {
+        if (vaultUi.value.offer !== offer) return
+        finishPasswordOffer(if (offer.expired) "保存请求已过期，请重新提交登录信息。" else "网页已切换，未保存账号密码。")
     }
 
     internal fun capturePassword() {
@@ -167,25 +187,34 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private fun <T> withVault(work: () -> T, deliver: (T) -> Unit) {
         if (vaultUi.value.busy || uiState.value.selectedTab?.mode != 0u || !vaultEnabled) return
         val generation = ++vaultGeneration
-        _vaultUi.value = _vaultUi.value.copy(busy = true, error = null, secret = null)
+        val offer = vaultUi.value.offer
+        // An earlier unlock timer must not interrupt a new system confirmation.
+        vaultTimeout?.cancel()
+        vault.lock()
+        _vaultUi.value = RabVaultUi(offer = offer, busy = true)
         passwordProtection()
-        fun fail() {
+        fun fail(message: String) {
             vault.lock()
-            _vaultUi.value = _vaultUi.value.copy(busy = false, unlocked = false, entries = emptyList(), secret = null,
-                error = if (!vault.hasSecureLock) "请先设置系统锁屏密码，再使用本机密码库。" else "无法解锁或保存密码库。请重新验证。若设备密钥失效或数据损坏，原文件会保留。")
+            _vaultUi.value = RabVaultUi(offer = offer, error = message)
             passwordProtection()
         }
         viewModelScope.launch {
             try { withContext(Dispatchers.IO) { vault.prepareUnlock() } }
-            catch (_: Exception) { if (generation == vaultGeneration) fail(); return@launch }
+            catch (failure: Exception) {
+                if (generation == vaultGeneration) fail(vaultFailureMessage(failure, vault.hasSecureLock))
+                return@launch
+            }
             if (generation != vaultGeneration) return@launch
             val activity = appRef.pendingActivity
-            if (activity == null) { fail(); return@launch }
+            if (activity == null) { fail("暂时无法打开系统验证，请返回 Rab 后重试。"); return@launch }
             activity.authenticatePasswords { accepted ->
                 if (generation != vaultGeneration) return@authenticatePasswords
+                if (offer != null && !passwordOfferCurrent(offer)) {
+                    cancelStaleOffer(offer)
+                    return@authenticatePasswords
+                }
                 if (!accepted) {
-                    _vaultUi.value = _vaultUi.value.copy(busy = false)
-                    passwordProtection()
+                    fail(if (offer != null) "验证未完成，账号密码尚未保存。可再次点“保存”重试。" else "未完成锁屏验证，请重试。")
                     return@authenticatePasswords
                 }
                 viewModelScope.launch operation@{
@@ -193,6 +222,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         val result = withContext(Dispatchers.IO) {
                             check(generation == vaultGeneration)
                             vault.unlock()
+                            check(generation == vaultGeneration)
                             work()
                         }
                         if (generation != vaultGeneration) { vault.lock(); return@operation }
@@ -202,7 +232,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                             vaultTimeout?.cancel()
                             vaultTimeout = viewModelScope.launch { kotlinx.coroutines.delay(30_000); lockVault() }
                         }
-                    } catch (_: Exception) { if (generation == vaultGeneration) fail() }
+                    } catch (failure: Exception) {
+                        if (generation == vaultGeneration) fail(vaultFailureMessage(failure, vault.hasSecureLock))
+                    }
                     passwordProtection()
                 }
             }
@@ -212,14 +244,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     internal fun unlockPasswords() = withVault(vault::summaries) { rows -> _vaultUi.value = _vaultUi.value.copy(entries = rows) }
 
     internal fun savePassword(offer: RabPasswordOffer) {
-        if (vaultUi.value.offer !== offer || !passwordOfferCurrent(offer)) { dismissPasswordOffer(); return }
+        if (vaultUi.value.offer !== offer) return
+        if (!passwordOfferCurrent(offer)) { cancelStaleOffer(offer); return }
         withVault({
             check(!offer.expired)
             vault.save(offer.origin, offer.username, offer.password)
         }) {
-            dismissPasswordOffer()
-            lockVault()
-            _uiState.value = uiState.value.copy(statusMessage = "账号密码已保存到 Rab 本机密码库")
+            finishPasswordOffer("账号密码已保存到 Rab 本机密码库")
         }
     }
 
@@ -267,12 +298,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (state.panel != null || state.showTabsPanel || state.appLink != null || state.downloadOffer != null ||
                 vaultUi.value.offer != null || appRef.pendingActivity?.lifecycle?.currentState != Lifecycle.State.RESUMED ||
                 !passwordOfferCurrent(offer)) return
-            _vaultUi.value = _vaultUi.value.copy(offer = offer, error = null)
+            _vaultUi.value = _vaultUi.value.copy(offer = offer, error = null, notice = null)
             previews.discard(offer.binding.tabId)
             passwordProtection()
-            viewModelScope.launch {
+            offerTimeout?.cancel()
+            offerTimeout = viewModelScope.launch {
                 kotlinx.coroutines.delay(60_000)
-                if (vaultUi.value.offer === offer) dismissPasswordOffer()
+                if (vaultUi.value.offer === offer) finishPasswordOffer("保存请求已过期，请重新提交登录信息。")
             }
         }
         override fun onVisitRecorded() = refreshLibrary()
@@ -309,8 +341,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onStateChanged(snapshot: BrowserSnapshotDto, statusMessage: String?) {
-            vaultUi.value.offer?.let { if (!passwordOfferCurrent(it)) lockVault() }
             if (snapshot.selectedTabId != uiState.value.snapshot?.selectedTabId) lockVault()
+            else vaultUi.value.offer?.let { if (!passwordOfferCurrent(it)) cancelStaleOffer(it) }
             val page = snapshot.selectedTabId?.let { host?.getViewInstance(it) }
             previews.retain(snapshot.tabs)
             _uiState.value = _uiState.value.copy(

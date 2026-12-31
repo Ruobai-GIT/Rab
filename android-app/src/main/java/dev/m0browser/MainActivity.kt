@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -21,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import dev.m0browser.browser.BrowserHost
+import dev.m0browser.browser.VaultAuthentication
 import dev.m0browser.browser.core.BrowserBridge
 import dev.m0browser.browser.download.DownloadService
 import dev.m0browser.ui.SafariBrowser
@@ -36,21 +39,52 @@ class MainActivity : ComponentActivity() {
     private var privatePreviewVisible = false
     private var externalLaunch by mutableStateOf(false)
     private val pendingViewUrls = ArrayDeque<String>()
-    private var passwordAuthentication: ((Boolean) -> Unit)? = null
-    private var passwordAuthenticationResult: Boolean? = null
+    private val passwordAuthentication = VaultAuthentication()
+    private var legacyPasswordRequest: VaultAuthentication.Request? = null
     private val passwordLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        passwordAuthenticationResult = result.resultCode == Activity.RESULT_OK
+        val request = legacyPasswordRequest ?: return@registerForActivityResult
+        legacyPasswordRequest = null
+        passwordAuthentication.complete(request, result.resultCode == Activity.RESULT_OK)
     }
 
     internal fun authenticatePasswords(callback: (Boolean) -> Unit) {
-        if (passwordAuthentication != null || lifecycle.currentState != Lifecycle.State.RESUMED) { callback(false); return }
-        val manager = getSystemService(android.app.KeyguardManager::class.java)
-        @Suppress("DEPRECATION")
-        val intent = manager?.createConfirmDeviceCredentialIntent("解锁 Rab 密码库", "使用系统锁屏密码验证身份")
-        if (intent == null) { callback(false); return }
-        passwordAuthentication = callback
-        try { passwordLauncher.launch(intent) }
-        catch (_: RuntimeException) { passwordAuthentication = null; callback(false) }
+        if (legacyPasswordRequest != null || lifecycle.currentState != Lifecycle.State.RESUMED || isFinishing || isDestroyed) {
+            callback(false)
+            return
+        }
+        val request = passwordAuthentication.start(callback) ?: return callback(false)
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                // The existing AES key only accepts device credentials. A legacy confirmation
+                // intent can return RESULT_OK after a biometric that cannot authorize this key.
+                val prompt = BiometricPrompt.Builder(this)
+                    .setTitle("解锁 Rab 密码库")
+                    .setSubtitle("使用系统锁屏 PIN、图案或密码验证身份")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    .build()
+                prompt.authenticate(request.cancellation, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        passwordAuthentication.complete(request,
+                            result.authenticationType == BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL)
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        passwordAuthentication.complete(request, false)
+                    }
+                })
+            } else {
+                // API 29 has no device-credential-only BiometricPrompt flag.
+                @Suppress("DEPRECATION")
+                val intent = getSystemService(android.app.KeyguardManager::class.java)
+                    ?.createConfirmDeviceCredentialIntent("解锁 Rab 密码库", "使用系统锁屏密码验证身份")
+                    ?: return passwordAuthentication.complete(request, false)
+                legacyPasswordRequest = request
+                passwordLauncher.launch(intent)
+            }
+        } catch (_: RuntimeException) {
+            if (legacyPasswordRequest === request) legacyPasswordRequest = null
+            passwordAuthentication.complete(request, false)
+        }
     }
 
     internal fun refreshPasswordProtection() {
@@ -58,8 +92,7 @@ class MainActivity : ComponentActivity() {
     }
 
     internal fun cancelPasswordAuthentication() {
-        passwordAuthentication = null
-        passwordAuthenticationResult = null
+        passwordAuthentication.cancel()
     }
 
     private val filePickerLauncher = registerForActivityResult(
@@ -286,7 +319,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
-        if (::viewModel.isInitialized) viewModel.pausePasswords(passwordAuthentication != null)
+        val authenticating = passwordAuthentication.pause()
+        if (::viewModel.isInitialized) viewModel.pausePasswords(authenticating)
         viewModel.dismissAppLink()
         if (::host.isInitialized) host.cancelWindowLink()
         if (::host.isInitialized) host.saveNormalTabsNow()
@@ -295,16 +329,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
-        val result = passwordAuthenticationResult ?: return
-        passwordAuthenticationResult = null
-        val callback = passwordAuthentication
-        passwordAuthentication = null
-        callback?.invoke(result)
+        if (!isFinishing && !isDestroyed) passwordAuthentication.resume()
     }
 
     override fun onDestroy() {
-        passwordAuthentication = null
-        passwordAuthenticationResult = null
+        cancelPasswordAuthentication()
+        legacyPasswordRequest = null
         if (::viewModel.isInitialized) viewModel.lockVault()
         destroyedForHost = true
         if (::host.isInitialized) {

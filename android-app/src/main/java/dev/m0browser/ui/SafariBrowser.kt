@@ -305,7 +305,7 @@ private fun BrowserContent(
                                     }
                                 }
                                 val aboveBar = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -reservedHeight.intValue) }
-                                PageFeedback(state, if (footerRaised || webIme) Modifier.align(Alignment.TopCenter) else aboveBar)
+                                PageFeedback(state, vault.notice, if (footerRaised || webIme) Modifier.align(Alignment.TopCenter) else aboveBar)
                                 if (page != null && !hidden) key(page, tab?.navSeq) {
                                     NavigationProgress(page.loadProgress, tab?.loading == true, state.pageError != null,
                                         aboveBar)
@@ -493,7 +493,7 @@ private fun NavigationProgress(percent: StateFlow<Int>, loading: Boolean, failed
 }
 
 @Composable
-private fun PageFeedback(state: BrowserUiState, modifier: Modifier) {
+private fun PageFeedback(state: BrowserUiState, vaultNotice: String?, modifier: Modifier) {
     val status = state.statusMessage.orEmpty()
     val http = NavigationSecurityPolicy.isHttp(state.selectedTab?.confirmedUrl)
     val warning = when {
@@ -504,7 +504,7 @@ private fun PageFeedback(state: BrowserUiState, modifier: Modifier) {
     }
     var visible by remember(status) { mutableStateOf(true) }
     LaunchedEffect(status) { delay(3500); visible = false }
-    val message = warning ?: status.takeIf {
+    val message = warning ?: vaultNotice ?: status.takeIf {
         visible && it.isNotBlank() && !it.startsWith("正在") && !it.startsWith("HTTPS 加密连接")
     } ?: return
     val colors = MaterialTheme.colorScheme
