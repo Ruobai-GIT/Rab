@@ -83,6 +83,7 @@ internal fun SafariAddressBar(
     compactProgress: State<Float>,
     controlsReady: Boolean,
     overviewProgress: State<Float>,
+    previewOnly: Boolean,
     addressTarget: Modifier,
 ) = SafariTheme(privateMode = false) {
     val tab = state.selectedTab
@@ -98,7 +99,7 @@ internal fun SafariAddressBar(
     val browsing = overview == 0f && !state.showTabsPanel
     val ready = controlsReady && browsing
     val surfaceAlpha = 1f - OverviewChrome.blend(overview)
-    val contentAlpha = OverviewChrome.outgoingContent(overview)
+    val contentAlpha = if (previewOnly) 0f else OverviewChrome.outgoingContent(overview)
     val editing = editProgress.value.coerceIn(0f, 1f)
     val count = state.tabs.count { it.mode == tab?.mode }
     val press = remember { MutableInteractionSource() }

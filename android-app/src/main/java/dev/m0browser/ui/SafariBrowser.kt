@@ -243,21 +243,24 @@ private fun BrowserContent(
                 SafariTabOverview(state, model, prefs, sections, wallpaper, session, progress, shrink, onPrivatePreview)
             }
             val otherCard = motion.spreadId != null && motion.spreadId != tab?.tabId
-            val hidden = parked || (state.showTabsPanel && (!sameGroup || otherCard))
+            val previewOnly = state.showTabsPanel && (!sameGroup || otherCard)
+            val hidePage = parked || previewOnly
+            // Keep the glass above a moving card preview without revealing the
+            // selected page or its address until the new selection is committed.
+            val hiddenPage = if (hidePage) Modifier.graphicsLayer { alpha = 0f } else Modifier
             val surface = if (session == null) Modifier else Modifier
-                .zIndex(if (hidden) -1f else 0f)
-                .graphicsLayer { alpha = if (hidden) 0f else 1f }
+                .zIndex(if (parked) -1f else 0f)
                 .then(if (motion.dragging) Modifier.clearAndSetSemantics { } else Modifier.blockWhen(true))
             val backdrop = rememberMenuBackdrop(pageMenuOpen && !privateMode && !active)
             Box(Modifier.fillMaxSize().then(surface).menuBackdrop(backdrop).blockWhen(pageBlocked)) {
                 if (start && !privateMode) {
                     val background = if (session == null) Modifier else Modifier
                         .pageToTile(session, tab?.tabId, progress, wallpaper = true, placeholder = true)
-                    StartBackground(prefs.wallpaper, wallpaper, Modifier.fillMaxSize().then(background))
+                    StartBackground(prefs.wallpaper, wallpaper, Modifier.fillMaxSize().then(hiddenPage).then(background))
                 }
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
-                    if (wide) Box(Modifier.graphicsLayer { alpha = 1f - SafariMotion.hideControls(progress.value) }) {
+                    if (wide) Box(hiddenPage.graphicsLayer { alpha = 1f - SafariMotion.hideControls(progress.value) }) {
                         WideTabStrip(state, model, sections)
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -270,7 +273,7 @@ private fun BrowserContent(
                         }) {
                             val flight = if (session == null) Modifier else Modifier
                                 .pageToTile(session, tab?.tabId, progress, placeholder = start || restore)
-                            Box(Modifier.fillMaxSize().then(flight).arrivingTab(tab?.tabId, active)
+                            Box(Modifier.fillMaxSize().then(hiddenPage).then(flight).arrivingTab(tab?.tabId, active)
                                 .then(if (start && !privateMode) Modifier else Modifier.background(colors.background)),
                                 contentAlignment = Alignment.Center) {
                                 val document = key(page, tab?.navSeq) {
@@ -281,7 +284,7 @@ private fun BrowserContent(
                                 AndroidView(factory = { webContainer }, modifier = document, update = {
                                     it.importantForAccessibility = if (active || draft != null || pageBlocked) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                                         else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                                    it.visibility = if (start || restore || hidden) View.INVISIBLE else View.VISIBLE
+                                    it.visibility = if (start || restore || hidePage) View.INVISIBLE else View.VISIBLE
                                 })
                                 when {
                                     restore -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -306,7 +309,7 @@ private fun BrowserContent(
                                 }
                                 val aboveBar = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -reservedHeight.intValue) }
                                 PageFeedback(state, vault.notice, if (footerRaised || webIme) Modifier.align(Alignment.TopCenter) else aboveBar)
-                                if (page != null && !hidden) key(page, tab?.navSeq) {
+                                if (page != null && !hidePage) key(page, tab?.navSeq) {
                                     NavigationProgress(page.loadProgress, tab?.loading == true, state.pageError != null,
                                         aboveBar)
                                 }
@@ -358,6 +361,7 @@ private fun BrowserContent(
                                 onBack = ::goBack, canGoBack = inLibrary || state.canGoBack,
                                 start = start, compact = compact, onExpand = { collapse.floatValue = 0f },
                                 editProgress = edit, compactProgress = shrink, controlsReady = controlsReady, overviewProgress = progress,
+                                previewOnly = previewOnly,
                                 addressTarget = Modifier.onGloballyPositioned {
                                     addressTarget.value = Rect(it.positionInRoot(), it.size.toSize())
                                 })

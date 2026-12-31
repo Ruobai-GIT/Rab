@@ -32,11 +32,13 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.click as tap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -823,7 +825,7 @@ class SafariUiTest {
         visit(url)
         val view = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(tabId)?.webView) }
         M0TestSupport.evalJsBlocking(host, tabId, """
-            document.body.style='margin:0;background:#f0ede2';
+            document.body.style='margin:0;background:#86543a';
             document.body.innerHTML='<div style="background:#16495a;color:#fff;padding:6vw;font:8vw sans-serif;height:38vw">'+
               'Harbour &nbsp; / &nbsp; 09</div><div style="height:33vw;background:#d0945a"></div>';
         """.trimIndent())
@@ -831,6 +833,12 @@ class SafariUiTest {
         click("tabs_button")
         click("overview_add")
         val other = requireNotNull(host.currentSnapshot().selectedTabId)
+        visit(TestPages.BASE + "p9730.html", other)
+        val otherView = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(other)?.webView) }
+        M0TestSupport.evalJsBlocking(host, other, "document.body.style.background='#ac315e';")
+        awaitDraw(otherView)
+        val targetSeq = host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq
+        val otherSeq = host.currentSnapshot().tabs.single { it.tabId == other }.navSeq
         val ids = host.currentSnapshot().tabs.map { it.tabId }
         val window = rule.onRoot().fetchSemanticsNode().boundsInRoot
         touchPair(window.center, window.width * .35f, start = true)
@@ -841,6 +849,17 @@ class SafariUiTest {
             .fetchSemanticsNode().boundsInRoot
         val point = target.center + Offset(0f, target.height * .10f)
         val radius = target.width * .15f
+        fun assertRestored() {
+            val restored = rule.onNodeWithTag("tab_card_" + tabId).assertIsDisplayed()
+                .fetchSemanticsNode().boundsInRoot
+            assertEquals(target.left, restored.left, 1f)
+            assertEquals(target.top, restored.top, 1f)
+            assertEquals(target.right, restored.right, 1f)
+            assertEquals(target.bottom, restored.bottom, 1f)
+            assertEquals(other, host.currentSnapshot().selectedTabId)
+            assertEquals(otherSeq, host.currentSnapshot().tabs.single { it.tabId == other }.navSeq)
+            assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(other)?.webView === otherView })
+        }
         if (ValueAnimator.areAnimatorsEnabled()) {
             val adjacent = rule.onNodeWithTag("tab_card_$other").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val otherPoint = adjacent.center + Offset(0f, adjacent.height * .10f)
@@ -859,32 +878,76 @@ class SafariUiTest {
             assertEquals(other, host.currentSnapshot().selectedTabId)
         }
         frame("40-other-00")
+        val chrome = overviewChromeCsv()
+        fun previewChrome(label: String, elapsed: Long): OverviewChromeFrame {
+            val sample = overviewChromeFrame()
+            appendOverviewChromeCsv(chrome, label, elapsed, sample)
+            File(reports, "motion-overview-other-card.csv").writeText(chrome.toString())
+            assertOverviewChromeFrame(sample, label)
+            assertTrue("$label must sample an active spread", sample.browse.progress > .001f && sample.browse.progress < .999f)
+            assertEquals("$label hides the outgoing address and its icons", 0f, sample.browse.contentAlpha, .001f)
+            assertEquals(other, host.currentSnapshot().selectedTabId)
+            assertEquals(targetSeq, host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq)
+            assertEquals(otherSeq, host.currentSnapshot().tabs.single { it.tabId == other }.navSeq)
+            M0TestSupport.runOnMainSync {
+                assertFalse("selected document must stay hidden behind another preview", otherView.isShown)
+                assertFalse("destination WebView must stay hidden while previewing", view.isShown)
+            }
+            return sample
+        }
         touchPair(point, radius, start = true)
         touchPair(point, radius * 1.24f)
         rule.onNodeWithTag("expanding_" + tabId, useUnmergedTree = true).assertIsDisplayed()
         frame("40-other-01")
         touchPair(point, radius * 2.6f)
-        assertEquals(other, host.currentSnapshot().selectedTabId)
-        frame("40-other-02")
+        val held = previewChrome("held", 120L)
+        assertTrue("test needs significant outgoing glass opacity", held.browse.surfaceAlpha > .70f)
+        frame("40-other-02") { bitmap ->
+            // PixelCopy and the capsule both use window coordinates. Both rows
+            // lie over the uniform brown preview, away from borders and shadows.
+            val bar = held.address
+            val x = bar.center.x.toInt()
+            val glassY = (bar.top + bar.height * .22f).toInt()
+            val pageY = (bar.top - bar.height * .18f).toInt()
+            assertTrue("glass samples must remain inside the capture",
+                x - 5 >= 0 && x + 5 < bitmap.width && glassY in 0 until bitmap.height && pageY in 0 until bitmap.height)
+            fun rgb(y: Int): List<Double> {
+                val pixels = (-5..5).map { delta -> bitmap.getPixel(x + delta, y) }
+                return listOf(16, 8, 0).map { shift ->
+                    val values = pixels.map { (it ushr shift) and 0xff }
+                    assertTrue("sample row $y must have a uniform background",
+                        values.maxOrNull()!! - values.minOrNull()!! <= 3)
+                    values.average()
+                }
+            }
+            val glass = rgb(glassY)
+            val background = rgb(pageY)
+            assertTrue("reference row must sample the brown preview: $background",
+                background.zip(listOf(134, 84, 58)).all { (actual, expected) -> kotlin.math.abs(actual - expected) <= 8 })
+            val contrast = glass.zip(background).maxOf { (first, second) -> kotlin.math.abs(first - second) }
+            assertTrue("glass must be visibly drawn over the preview: glass=$glass page=$background",
+                contrast >= 10)
+        }
         releasePair(cancelled = true)
-        rule.onNodeWithTag("tab_card_" + tabId).assertIsDisplayed()
-        assertEquals(other, host.currentSnapshot().selectedTabId)
+        assertRestored()
         touchPair(point, radius, start = true)
         touchPair(point, radius * 2.6f)
         rule.onNodeWithTag("expanding_" + tabId, useUnmergedTree = true).assertIsDisplayed()
+        previewChrome("before-back", 60L)
         M0TestSupport.runOnMainSync { rule.activity.onBackPressedDispatcher.onBackPressed() }
         releasePair()
-        rule.onNodeWithTag("tab_card_" + tabId).assertIsDisplayed()
-        assertEquals(other, host.currentSnapshot().selectedTabId)
+        assertRestored()
         touchPair(point, radius, start = true)
         touchPair(point, radius * 2.3f)
         touchPair(point, radius * 1.05f)
         touchPair(point, radius * 2.6f)
-        assertEquals(other, host.currentSnapshot().selectedTabId)
+        previewChrome("before-commit", 180L)
         releasePair()
         awaitPage(url)
         frame("40-other-03")
         assertEquals(ids, host.currentSnapshot().tabs.map { it.tabId })
+        assertEquals(targetSeq, host.currentSnapshot().tabs.single { it.tabId == tabId }.navSeq)
+        assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView === view })
     }
 
     @Suppress("DEPRECATION")
@@ -2909,7 +2972,80 @@ class SafariUiTest {
         assertEquals(second, profile())
         pageAction("new_private_button")
         assertEquals(second, profile())
+        val privateId = requireNotNull(host.currentSnapshot().selectedTabId)
+        val privateUrl = TestPages.BASE + "p9731.html"
+        visit(privateUrl, privateId)
+        val privateView = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(privateId)?.webView) }
+        awaitDraw(privateView)
+        val privateSequence = host.currentSnapshot().tabs.single { it.tabId == privateId }.navSeq
         pageAction("new_normal_button")
+        val normalId = requireNotNull(host.currentSnapshot().selectedTabId)
+        val normalUrl = TestPages.BASE + "p9732.html"
+        visit(normalUrl, normalId)
+        val normalView = M0TestSupport.runOnMainSyncReturn { requireNotNull(host.getViewInstance(normalId)?.webView) }
+        val normalSequence = host.currentSnapshot().tabs.single { it.tabId == normalId }.navSeq
+        assertFalse(secure())
+        click("tabs_button")
+        rule.onNodeWithText("无痕").performClick()
+        rule.waitForIdle()
+        assertTrue(secure())
+        rule.onNodeWithTag("tab_grid").performScrollToNode(hasTestTag("tab_card_$privateId"))
+        val card = rule.onNodeWithTag("tab_card_$privateId").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val point = card.center
+        val radius = card.width * .15f
+        for (cancelled in listOf(true, false)) {
+            touchPair(point, radius, start = true)
+            touchPair(point, radius * 2.6f)
+            // A private preview suppresses capture and selection until release.
+            assertTrue(secure())
+            assertEquals(normalId, host.currentSnapshot().selectedTabId)
+            assertEquals(privateSequence, host.currentSnapshot().tabs.single { it.tabId == privateId }.navSeq)
+            val sample = overviewChromeFrame()
+            assertOverviewChromeFrame(sample, "private preview")
+            assertTrue("expected a spread in progress", sample.browse.progress > 0f && sample.browse.progress < 1f)
+            assertEquals(0f, sample.browse.contentAlpha, .001f)
+            M0TestSupport.runOnMainSync {
+                assertFalse(normalView.isShown)
+                assertFalse(privateView.isShown)
+            }
+            releasePair(cancelled)
+            if (cancelled) {
+                val restored = rule.onNodeWithTag("tab_card_$privateId").assertIsDisplayed()
+                    .fetchSemanticsNode().boundsInRoot
+                assertEquals(card.left, restored.left, 1f)
+                assertEquals(card.top, restored.top, 1f)
+                assertEquals(card.right, restored.right, 1f)
+                assertEquals(card.bottom, restored.bottom, 1f)
+                assertEquals(normalId, host.currentSnapshot().selectedTabId)
+                assertEquals(normalSequence, host.currentSnapshot().tabs.single { it.tabId == normalId }.navSeq)
+                assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(normalId)?.webView === normalView })
+                assertTrue(secure())
+            }
+        }
+        awaitPage(privateUrl, privateId)
+        assertEquals(privateSequence, host.currentSnapshot().tabs.single { it.tabId == privateId }.navSeq)
+        assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(privateId)?.webView === privateView })
+        assertTrue(secure())
+        click("tabs_button")
+        rule.onNodeWithText("普通 (", substring = true).performClick()
+        rule.waitForIdle()
+        assertTrue(secure())
+        rule.onNodeWithTag("tab_grid").performScrollToNode(hasTestTag("tab_card_$normalId"))
+        val normalCard = rule.onNodeWithTag("tab_card_$normalId").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        touchPair(normalCard.center, normalCard.width * .15f, start = true)
+        touchPair(normalCard.center, normalCard.width * .39f)
+        assertTrue(secure())
+        assertEquals(privateId, host.currentSnapshot().selectedTabId)
+        assertEquals(normalSequence, host.currentSnapshot().tabs.single { it.tabId == normalId }.navSeq)
+        M0TestSupport.runOnMainSync {
+            assertFalse(privateView.isShown)
+            assertFalse(normalView.isShown)
+        }
+        releasePair()
+        awaitPage(normalUrl, normalId)
+        assertEquals(normalSequence, host.currentSnapshot().tabs.single { it.tabId == normalId }.navSeq)
+        assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(normalId)?.webView === normalView })
+        assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(privateId)?.webView === privateView })
         assertFalse(secure())
     }
 }
