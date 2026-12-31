@@ -21,7 +21,7 @@ run_vault_fixture() (
   grep -q '^OK (1 test)' test-results/instrument-EmulatorPasswordVaultTest.log &&
     grep -q 'rabVault=auth=true encrypted=true metadataEncrypted=true fill=true originBound=true update=true locked=true tamperRetained=true missingKeyRetained=true' \
       test-results/instrument-EmulatorPasswordVaultTest.log &&
-    grep -q 'rabVaultSave=credentialOnly=true cancelledCleanly=true retry=true reopened=true' \
+    grep -q 'rabVaultSave=credentialOnly=true cancelledCleanly=true retry=true reopened=true updatedReopened=true' \
       test-results/instrument-EmulatorPasswordVaultTest.log
 )
 

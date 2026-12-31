@@ -43,19 +43,41 @@ class EmulatorPasswordVaultTest {
             .firstOrNull { it.isVisibleToUser && it.isEnabled }
     }
 
-    private fun awaitCredentialWindow(): Int {
+    // A successful prompt callback can precede the removal of its window. In the
+    // animated CI image a new prompt could otherwise overlap the old IME session.
+    private fun awaitStableWindow(label: String, ready: (AccessibilityNodeInfo) -> Boolean): Int {
         var windowId = -1
-        M0TestSupport.waitUntil("system credential entry", 15_000) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@waitUntil false
-            val entry = credentialEntry(root) ?: return@waitUntil false
-            if (!entry.isFocused) {
-                entry.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        var since = 0L
+        M0TestSupport.waitUntil(label, 15_000) {
+            val root = instrumentation.uiAutomation.rootInActiveWindow
+            if (root == null || root.windowId < 0 || !ready(root)) {
+                windowId = -1
                 return@waitUntil false
             }
-            windowId = root.windowId
-            true
+            val now = SystemClock.uptimeMillis()
+            if (windowId != root.windowId) {
+                windowId = root.windowId
+                since = now
+            }
+            now - since >= 600L
         }
         return windowId
+    }
+
+    private fun awaitCredentialWindow() = awaitStableWindow("focused system credential entry") { root ->
+        val entry = credentialEntry(root) ?: return@awaitStableWindow false
+        if (!entry.isFocused) {
+            entry.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            return@awaitStableWindow false
+        }
+        true
+    }
+
+    private fun awaitRabWindow() {
+        val appPackage = M0TestSupport.context().packageName
+        awaitStableWindow("Rab activity focus after system verification") { root ->
+            root.packageName?.toString() == appPackage && main { rule.activity.hasWindowFocus() }
+        }
     }
 
     private fun cancelFixtureAuthentication() {
@@ -78,17 +100,24 @@ class EmulatorPasswordVaultTest {
     }
 
     private fun enterFixturePin() {
-        awaitCredentialWindow()
+        val systemWindow = awaitCredentialWindow()
+        // Single attempt on the disposable emulator. Never submit into another window.
         shell("input text 624891")
-        shell("input keyevent 66")
+        val root = requireNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+        check(root.windowId == systemWindow && credentialEntry(root)?.isFocused == true) {
+            "System credential window changed before confirmation"
+        }
+        shell("input keyevent KEYCODE_ENTER")
     }
 
     private fun authenticate() {
+        awaitRabWindow()
         val result = AtomicReference<Boolean?>(null)
         main { rule.activity.authenticatePasswords { result.set(it) } }
         enterFixturePin()
         M0TestSupport.waitUntil("credential verification returned", 20_000) { result.get() != null }
         assertEquals(true, result.get())
+        awaitRabWindow()
     }
 
     @Test fun localVaultAuthenticatesEncryptsFillsAndPreservesDamagedData() {
@@ -218,6 +247,8 @@ class EmulatorPasswordVaultTest {
             vault.lock()
             assertTrue(runCatching { vault.summaries() }.isFailure)
             authenticate(); vault.unlock()
+            assertTrue("Reopening must recover the updated fixture",
+                vault.credential(row.id, TestPages.ORIGIN)?.password == "updated-fixture-secret")
             val original = file.readBytes()
             val damaged = original.copyOf().apply { this[lastIndex] = (this[lastIndex].toInt() xor 1).toByte() }
             file.writeBytes(damaged)
@@ -232,7 +263,7 @@ class EmulatorPasswordVaultTest {
             assertTrue(runCatching { RabPasswordVault(context).prepareUnlock() }.isFailure)
             assertArrayEquals(retained, file.readBytes())
             instrumentation.sendStatus(0, Bundle().apply { putString("rabVaultSave",
-                "credentialOnly=true cancelledCleanly=true retry=true reopened=true") })
+                "credentialOnly=true cancelledCleanly=true retry=true reopened=true updatedReopened=true") })
             instrumentation.sendStatus(0, Bundle().apply { putString("rabVault",
                 "auth=true encrypted=true metadataEncrypted=true fill=true originBound=true update=true locked=true tamperRetained=true missingKeyRetained=true") })
         } finally {
