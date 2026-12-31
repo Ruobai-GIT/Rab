@@ -193,6 +193,20 @@ jobs:
         with:
           name: m0-apks
           path: apks
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Use the release build's Android signature verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager=$(command -v sdkmanager || printf '%s' "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;35.0.0'
+          fi
       - name: Check the published baseline and all three APK signatures
         shell: bash
         run: |
@@ -203,12 +217,17 @@ jobs:
             https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.102/Rab-0.2.102-release.apk \
             --output baseline/Rab-0.2.102-release.apk
           echo '311b03ccc93f4222ae1e192f7cf6f1c05e13710f90ec6a34152b1f96079cfc19  baseline/Rab-0.2.102-release.apk' | sha256sum -c -
-          signer=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           test -x "$signer"
           for apk in baseline/Rab-0.2.102-release.apk apks/android-app-release.apk apks/android-app-release-androidTest.apk; do
+            echo "Checking $apk with $signer"
             proof=$("$signer" verify --verbose --print-certs "$apk")
-            grep -Fx 'Number of signers: 1' <<< "$proof"
-            grep -Fx 'Signer #1 certificate SHA-256 digest: 4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609' <<< "$proof"
+            grep -E 'Number of signers|certificate SHA-256' <<< "$proof" || echo 'No signature summary found'
+            if ! grep -Fxq 'Number of signers: 1' <<< "$proof" ||
+               ! grep -Fxq 'Signer #1 certificate SHA-256 digest: 4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609' <<< "$proof"; then
+              echo "::error::Expected exactly one Rab signing certificate for $apk"
+              exit 1
+            fi
           done
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
