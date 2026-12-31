@@ -200,8 +200,8 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         release++
     }
 
-    suspend fun settle(open: Boolean) {
-        if (dragging) return
+    suspend fun settle(open: Boolean, targetOpen: () -> Boolean) {
+        if (dragging || targetOpen() != open) return
         // A second pinch can begin and finish before Compose cancels this animation.
         val generation = release
         gestureBack.isEnabled = false
@@ -216,7 +216,10 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
             val spec = spring<Float>(dampingRatio = 1f, stiffness = OverviewStiffness, visibilityThreshold = .001f)
             var followDistance = (startPan * (4f * start * (1f - start))).getDistance()
             animate(start, end, initialVelocity = initialVelocity, animationSpec = spec) { value, velocity ->
-                if (!dragging && generation == release) {
+                // Model changes are synchronous, while LaunchedEffect cancellation waits
+                // for recomposition. Ignore an old destination's in-flight frame as soon
+                // as Back or a button has requested the opposite endpoint.
+                if (!dragging && generation == release && targetOpen() == open) {
                     val t = value.coerceIn(0f, 1f)
                     progress.floatValue = t
                     animationVelocity = velocity
@@ -233,7 +236,7 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
                 }
             }
         }
-        if (!dragging && generation == release) {
+        if (!dragging && generation == release && targetOpen() == open) {
             progress.floatValue = end
             animationVelocity = 0f
             pan = Offset.Zero

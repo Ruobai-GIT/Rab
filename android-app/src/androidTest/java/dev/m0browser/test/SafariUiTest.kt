@@ -1309,6 +1309,7 @@ class SafariUiTest {
                     assertEquals("Back must retain the capsule height",
                         beforeBack.address.height, reversed.address.height, 1f)
                     previous = reversed
+                    var previousElapsed = rule.mainClock.currentTime - started
                     var settled = false
                     var movingFrames = 0
                     for (index in 1..64) {
@@ -1317,6 +1318,11 @@ class SafariUiTest {
                         val current = sample("back-return", elapsed)
                         val delta = current.browse.progress - previous.browse.progress
                         assertTrue("Back discontinuity at $elapsed ms: $delta", kotlin.math.abs(delta) < .18f)
+                        // The returning spring inherits at most 5 progress units per
+                        // second. An old opening frame must not advance after Back
+                        // while recomposition is still cancelling its coroutine.
+                        val maxForwardStep = 5f * (elapsed - previousElapsed) / 1000f + .001f
+                        assertTrue("Stale opening frame after Back at $elapsed ms: $delta", delta <= maxForwardStep)
                         // An initial clock frame can only start the new spring. Its first
                         // moving frame may still continue forward while inherited velocity brakes.
                         if (kotlin.math.abs(delta) > .00001f) movingFrames++
@@ -1327,6 +1333,7 @@ class SafariUiTest {
                         assertTrue(M0TestSupport.runOnMainSyncReturn { host.getViewInstance(tabId)?.webView === view })
                         frame("64-back-" + elapsed.toString().padStart(3, '0'))
                         previous = current
+                        previousElapsed = elapsed
                         if (current.browse.progress == 0f) { settled = true; break }
                     }
                     assertTrue("Back reversal did not reach the page", settled)

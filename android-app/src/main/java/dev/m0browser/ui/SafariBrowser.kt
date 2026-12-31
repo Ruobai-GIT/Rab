@@ -155,7 +155,7 @@ private fun BrowserContent(
     val atRest by remember(progress) { derivedStateOf { progress.value == 0f } }
     val active = state.showTabsPanel || motion.dragging || !atRest
     LaunchedEffect(state.showTabsPanel, motion.dragging, motion.release) {
-        motion.settle(state.showTabsPanel)
+        motion.settle(state.showTabsPanel) { model.uiState.value.showTabsPanel }
     }
     val viewport = remember { mutableStateOf(Rect.Zero) }
     val addressTarget = remember { mutableStateOf(Rect.Zero) }
