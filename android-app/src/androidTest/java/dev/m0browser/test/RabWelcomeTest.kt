@@ -8,7 +8,9 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.WindowManager
 import androidx.compose.ui.geometry.Offset
@@ -19,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.IntSize
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -57,30 +60,59 @@ class RabWelcomeTest {
         rule.waitForIdle()
     }
     private fun customColorIsVisible() {
-        val row = node("accent_custom")
-        // On Android 10 the keyboard may finish resizing the viewport after
-        // the dialog gives focus back. Check a fully visible, stationary row.
-        fun keyboardClosed() = M0TestSupport.runOnMainSyncReturn {
-            val decor = rule.activity.window.decorView
-            val insets = ViewCompat.getRootWindowInsets(decor)
-            decor.hasWindowFocus() && insets?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        data class Sample(
+            val window: IBinder?, val focused: Boolean, val imeVisible: Boolean?, val imeBottom: Int?,
+            val bounds: Rect?, val windowBounds: Rect?, val size: IntSize?,
+        ) {
+            private fun complete(rect: Rect?) = rect != null && size != null &&
+                rect.height > 1f && rect.width > 1f &&
+                rect.height >= size.height - 1f && rect.width >= size.width - 1f
+            val ready = window != null && focused && imeVisible == false && complete(bounds) && complete(windowBounds)
         }
-        var previous: Rect? = null
-        rule.waitUntil(10_000L) {
-            val bounds = if (keyboardClosed() && row.isDisplayed()) {
-                val item = row.fetchSemanticsNode()
-                item.boundsInRoot.takeIf {
-                    it.height > 1f && it.width > 1f &&
-                        it.height >= item.size.height - 1f && it.width >= item.size.width - 1f
+        fun sample(): Sample {
+            val nodes = rule.onAllNodes(SemanticsMatcher("all semantics nodes") { true }).fetchSemanticsNodes()
+            return rule.runOnIdle {
+                val decor = rule.activity.window.decorView
+                val insets = ViewCompat.getRootWindowInsets(decor)
+                val ime = WindowInsetsCompat.Type.ime()
+                val item = nodes.singleOrNull {
+                    it.config.getOrElse(SemanticsProperties.TestTag) { "" } == "accent_custom"
                 }
-            } else null
-            val stable = bounds != null && bounds == previous
-            previous = bounds
-            stable
+                val onScreen = item?.boundsInWindow?.takeIf {
+                    it.left >= -1f && it.top >= -1f && it.right <= decor.width + 1f && it.bottom <= decor.height + 1f
+                }
+                Sample(decor.windowToken.takeIf { decor.isShown }, decor.hasWindowFocus(),
+                    insets?.isVisible(ime), insets?.getInsets(ime)?.bottom,
+                    item?.boundsInRoot, onScreen, item?.size)
+            }
         }
-        assertTrue("Color mixer left the keyboard open", keyboardClosed())
-        row.assertIsDisplayed().assertTextContains("#2468AE")
-        assertEquals(previous, row.fetchSemanticsNode().boundsInRoot)
+        // The Android 10 IME may resize the window after focus returns. Its timing
+        // is independent of how fast Compose advances the test clock.
+        val requiredMs = 600L
+        var previous: Sample? = null
+        var since = 0L
+        var stableMs = 0L
+        try {
+            rule.waitUntil(10_000L) {
+                val current = sample()
+                val now = SystemClock.uptimeMillis()
+                if (!current.ready || current != previous) since = now
+                previous = current
+                stableMs = now - since
+                current.ready && stableMs >= requiredMs
+            }
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError("Color mixer did not settle: stableMs=$stableMs/$requiredMs last=$previous", timeout)
+        }
+        val settled = requireNotNull(previous)
+        node("accent_custom").assertIsDisplayed().assertTextContains("#2468AE")
+        val current = sample()
+        assertTrue("Host window did not regain focus after color mixer dismissal: $current", current.focused)
+        assertTrue("Keyboard did not close after color mixer dismissal: $current", current.imeVisible == false)
+        assertSame("Color mixer host window changed", settled.window, current.window)
+        assertTrue("Custom color row is clipped: $current", current.ready)
+        assertEquals(settled.bounds, current.bounds)
+        assertEquals(settled.windowBounds, current.windowBounds)
     }
     private fun more() {
         tap("page_menu")
