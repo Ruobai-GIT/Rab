@@ -355,7 +355,9 @@ private fun WelcomeBody(step: Int, compact: Boolean, rgb: Int, choose: (Int) -> 
             // The outer margin is part of the fading layer, not the touch target.
             RabPalette(rgb, choose, customize, Modifier.padding(bleed).widthIn(max = 382.dp)
                 .testTag("welcome_palette").blockWhen(step != 1 || !ready)
-                .rabGlass(RoundedCornerShape(27.dp), 4.dp, blurred = true),
+                // A platform elevation shadow can show its rectangular interior
+                // through the translucent card. Keep the glass rim as its edge.
+                .rabGlass(RoundedCornerShape(27.dp), blurred = true),
                 customViewportHeight = if (step == 1 && ready) scroll.viewportSize else 0)
         }
     }) { slots, limits ->
