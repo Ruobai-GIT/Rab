@@ -2,6 +2,10 @@
 
 [![GitHub Actions 构建与模拟器验收](https://github.com/Ruobai-GIT/Rab/actions/workflows/m0.yml/badge.svg?branch=feat%2Fsafari-ui)](https://github.com/Ruobai-GIT/Rab/actions/workflows/m0.yml?query=branch%3Afeat%2Fsafari-ui)
 
+**当前正式版：[Rab 0.2.112](https://github.com/Ruobai-GIT/Rab/releases/tag/v0.2.112)** · [ARM64 手机包](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.112/Rab-0.2.112-arm64-release.apk) · [通用包](https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.112/Rab-0.2.112-release.apk)
+
+本版打磨标签手势与连续底栏玻璃，修复动画返回时旧目标多走一帧，以及张开未选中卡片时的玻璃衔接。GitHub Actions 在 API 29、35、36 的有动画与无动画环境共通过 752 次仪器测试；未测 ARM64 真机帧率。[发布说明与校验文件](https://github.com/Ruobai-GIT/Rab/releases/tag/v0.2.112)列出安装包、修订和验收记录。
+
 Rab 是一款面向 Android 10 及以上系统的浏览器。滑动底部地址栏或双指捏拢网页就能查看标签，松手前可以改变主意。界面使用 Jetpack Compose，网页由系统 WebView 渲染，Rust 负责标签状态、地址解析和本地存储。
 
 <p align="center">
@@ -14,7 +18,7 @@ Rab 是一款面向 Android 10 及以上系统的浏览器。滑动底部地址�
 
 ## 下载安装
 
-从 [GitHub Releases](https://github.com/Ruobai-GIT/Rab/releases) 打开所需版本，在 **Assets** 里下载以 `-release.apk` 结尾的 Rab 安装包，无需解压。发布页提供文件的 SHA-256 和对应源码。支持 Android 10 及以上系统，处理器架构为 `arm64-v8a` 或 `x86_64`。
+当前正式版为 [Rab 0.2.112](https://github.com/Ruobai-GIT/Rab/releases/tag/v0.2.112)。从 [GitHub Releases](https://github.com/Ruobai-GIT/Rab/releases) 打开所需版本，在 **Assets** 里下载以 `-release.apk` 结尾的 Rab 安装包，无需解压。发布页提供文件的 SHA-256 和对应源码。支持 Android 10 及以上系统，处理器架构为 `arm64-v8a` 或 `x86_64`。
 
 **保留已有数据**　包名沿用 `dev.m0browser`。同签名旧版可直接覆盖更新。若系统提示签名冲突或版本过低，请保留原应用及数据，先核对版本与签名。
 
