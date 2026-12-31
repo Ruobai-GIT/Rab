@@ -38,8 +38,8 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Runs first, against a fresh installation on each disposable emulator. All
- * subsequent test classes see the same completed first-run state as a user. */
+/** First UI test on each disposable emulator. Later UI tests see the same
+ * completed first-run state as a user. */
 @RunWith(AndroidJUnit4::class)
 class RabWelcomeTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()

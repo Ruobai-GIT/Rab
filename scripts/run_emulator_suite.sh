@@ -597,6 +597,26 @@ run_t04_kill_test() {
   fi
 }
 
+# T10 checks the installed APK, a temporary SQLite database and the WebView
+# provider. It never launches MainActivity or completes onboarding.
+run_bridge_checks() {
+  local before=$FAILURES_COUNT
+  run_class "BridgeReleaseTest" -e expectPageSize "$EXPECT_PAGE_SIZE" -e expectAbi "$EXPECT_ABI"
+  if [[ "${1:-}" == early && "$FAILURES_COUNT" != "$before" ]]; then
+    echo "Release environment checks failed. See uploaded instrumentation logs"
+    exit 1
+  fi
+  configure_art_metrics
+}
+
+# On the 16 KiB CI image, cover the first UI test with the same ART settings
+# as the rest of the suite. Keep the provider and emulator checks in place.
+bridge_before_welcome=false
+if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == ps16k ]]; then
+  run_bridge_checks early
+  bridge_before_welcome=true
+fi
+
 # Exercise the real first-run UI before any browser controls are used.
 welcome_failures_before=$FAILURES_COUNT
 if [[ "${GITHUB_ACTIONS:-}" == true && "$SUITE" == full ]]; then
@@ -632,9 +652,9 @@ if [ "$SUITE" = camera ]; then
   exit 0
 fi
 
-# T10: minified, non-debuggable Release + JNA/UniFFI + SQLite + 16KB ELF + ABI/page-size check.
-run_class "BridgeReleaseTest" -e expectPageSize "$EXPECT_PAGE_SIZE" -e expectAbi "$EXPECT_ABI"
-configure_art_metrics
+if [[ "$bridge_before_welcome" == false ]]; then
+  run_bridge_checks
+fi
 
 # Validate the new credential and script paths before the long screenshot suite.
 # A failed smoke check still uploads its logs, and cannot yield a releasable run.
