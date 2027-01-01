@@ -794,8 +794,13 @@ class SafariUiTest {
                     val floating = document()
                     assertTrue("pinch midpoint should be a centered floating page: $floating",
                         floating.width < initialDocument.width * .8f)
-                    assertEquals(initialDocument.center.x, floating.center.x, step)
-                    assertEquals(initialDocument.center.y, floating.center.y, step)
+                    // The page center follows the pinch midpoint as the page scales.
+                    // The viewport and screen centers differ by the system inset, so
+                    // comparing against the old viewport center rejects correct motion.
+                    val scale = floating.width / initialDocument.width
+                    val anchoredCenter = middle + (initialDocument.center - middle) * scale
+                    assertEquals("pinch x anchor: $initialDocument -> $floating", anchoredCenter.x, floating.center.x, 2f)
+                    assertEquals("pinch y anchor: $initialDocument -> $floating", anchoredCenter.y, floating.center.y, 2f)
                 }
                 frame("38-pinch-" + i.toString().padStart(2, '0'))
             }
