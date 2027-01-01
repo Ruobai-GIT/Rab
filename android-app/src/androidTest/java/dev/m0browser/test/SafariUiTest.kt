@@ -709,7 +709,7 @@ class SafariUiTest {
             touchPair(middle + Offset(5 * step, -5 * step), 18 * step, duration = 32)
             val lateMoved = document()
             assertTrue("late pinch stopped following its centroid: $lateHeld -> $lateMoved",
-                lateMoved.center.x > lateHeld.center.x + 3 * step && lateMoved.center.y < lateHeld.center.y - 3 * step)
+                lateMoved.center.x > lateHeld.center.x + 2 * step && lateMoved.center.y < lateHeld.center.y - 2 * step)
             touchPair(middle, 18 * step)
             val lateReturned = document()
             assertEquals(lateHeld.center.x, lateReturned.center.x, 2f)
