@@ -702,6 +702,18 @@ class SafariUiTest {
             val returned = document()
             assertEquals(held.center.x, returned.center.x, 2f)
             assertEquals(held.center.y, returned.center.y, 2f)
+            // Centroid tracking must stay live after the page has passed its
+            // centered-float phase; it only settles toward the card on release.
+            touchPair(middle, 18 * step)
+            val lateHeld = document()
+            touchPair(middle + Offset(5 * step, -5 * step), 18 * step, duration = 32)
+            val lateMoved = document()
+            assertTrue("late pinch stopped following its centroid: $lateHeld -> $lateMoved",
+                lateMoved.center.x > lateHeld.center.x + 3 * step && lateMoved.center.y < lateHeld.center.y - 3 * step)
+            touchPair(middle, 18 * step)
+            val lateReturned = document()
+            assertEquals(lateHeld.center.x, lateReturned.center.x, 2f)
+            assertEquals(lateHeld.center.y, lateReturned.center.y, 2f)
             frame("63-drift-05")
         } finally { releasePair(cancelled = true) }
         rule.onNodeWithTag("tab_overview").assertDoesNotExist()

@@ -48,7 +48,7 @@ internal object SafariMotion {
     val travel = CubicBezierEasing(.25f, .08f, .16f, 1f)
     val collapse = CubicBezierEasing(.31f, .06f, .26f, 1f)
     val section = CubicBezierEasing(.24f, .50f, .20f, 1f)
-    const val sectionMs = 260
+    const val sectionMs = 165
     const val chromeMs = 220
     const val overviewMs = 320
 
@@ -215,7 +215,6 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         fromGesture = false
         if (start != end) {
             val spec = spring<Float>(dampingRatio = 1f, stiffness = OverviewStiffness, visibilityThreshold = .001f)
-            var followDistance = (startPan * (4f * start * (1f - start))).getDistance()
             animate(start, end, initialVelocity = initialVelocity, animationSpec = spec) { value, velocity ->
                 // Model changes are synchronous, while LaunchedEffect cancellation waits
                 // for recomposition. Ignore an old destination's in-flight frame as soon
@@ -224,16 +223,11 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
                     val t = value.coerceIn(0f, 1f)
                     progress.floatValue = t
                     animationVelocity = velocity
-                    // Cancel the growing half of the lift envelope. Once released the
-                    // visible offset must only shrink, even on an early fast commit.
-                    val attenuation = if (open) start / maxOf(t, .0001f)
-                        else (1f - start) / maxOf(1f - t, .0001f)
-                    val candidate = startPan * attenuation.coerceIn(0f, 1f)
-                    val distance = (candidate * (4f * t * (1f - t))).getDistance()
-                    // A release can briefly keep travelling away from its destination.
-                    // Keep the centroid offset from growing while the spring brakes.
-                    pan = if (distance > followDistance && distance > 0f) candidate * (followDistance / distance) else candidate
-                    followDistance = minOf(followDistance, distance)
+                    // Keep the last finger-centred position on the first released frame,
+                    // then carry it into the card/page destination as the spring settles.
+                    val travelled = if (open) (t - start) / (1f - start).coerceAtLeast(.0001f)
+                        else (start - t) / start.coerceAtLeast(.0001f)
+                    pan = startPan * (1f - SafariMotion.smooth(travelled))
                 }
             }
         }
@@ -359,8 +353,9 @@ internal fun Modifier.pageToTile(
     // The first half holds the page's center while it becomes a floating card. The
     // second half carries that card to its grid slot. Reversing progress gives the
     // same centered pause on the way back into the page.
-    val lift = 4f * t * (1f - t)
-    val follow = session.motion.pan * lift
+    // While the fingers are down, keep the live page under their moving centroid.
+    // After release, OverviewMotion eases this offset into the card/page endpoint.
+    val follow = session.motion.pan
     val floatEnd = SafariMotion.pageFloatEnd
     val floatProgress = SafariMotion.smooth(t / floatEnd)
     val tileProgress = SafariMotion.smooth((t - floatEnd) / (1f - floatEnd))
