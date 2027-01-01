@@ -81,6 +81,7 @@ internal fun SafariTabOverview(
     prefs: StartPreferences,
     sections: StartSections,
     photo: ImageBitmap?,
+    startRender: StartPageRender?,
     session: OverviewSession,
     progress: State<Float>,
     compactProgress: State<Float>,
@@ -211,6 +212,7 @@ internal fun SafariTabOverview(
                         else if (page.isEmpty) .5f else page.width / page.height
                     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = selected - selected % columns)
                     val cards = reorder.preview(tabs)
+                    SideEffect { (reorder.held ?: reorder.landing)?.applyViewportPin() }
                     // Freeze the source grid on a plus-button exit, even when adding to an empty group.
                     LazyVerticalGrid(GridCells.Fixed(columns), state = grid,
                         modifier = Modifier.fillMaxSize().testTag("tab_grid")
@@ -224,7 +226,7 @@ internal fun SafariTabOverview(
                             val placement = if (lifted != null) Modifier.liftedTab(lifted)
                                 else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null,
                                     placementSpec = spring(dampingRatio = .91f, stiffness = 410f))
-                            TabCard(tab, model, prefs, sections, photo, favorites, session, scope, progress, previewRatio, reorder,
+                            TabCard(tab, model, prefs, sections, photo, favorites, startRender, session, scope, progress, previewRatio, reorder,
                                 placement.semantics {
                                     if (canAct()) {
                                         onLongClick("标签页选项") { reorder.menuId = tab.tabId; true }
@@ -310,6 +312,7 @@ private class CardSwipe {
 private fun TabCard(
     tab: TabInfoDto, model: BrowserViewModel, prefs: StartPreferences, sections: StartSections,
     photo: ImageBitmap?, favorites: List<Site>,
+    startRender: StartPageRender?,
     session: OverviewSession, scope: CoroutineScope, progress: State<Float>, previewRatio: Float?, reorder: TabReorder,
     modifier: Modifier,
     onSelect: () -> Unit, onNew: () -> Unit,
@@ -405,7 +408,8 @@ private fun TabCard(
                     // visible rectangle, including start pages drawn as miniatures.
                     alpha = if (flying && progress.value < 1f && session.destination(tab.tabId) != null) 0f else 1f
                 }) {
-                    CardPreview(tab, model, prefs, photo, favorites, sections[tab])
+                    CardPreview(tab, model, prefs, photo, favorites, sections[tab],
+                        render = startRender?.takeIf { it.matches(tab, session.pageBounds) })
                 }
             }
         }
@@ -422,13 +426,14 @@ private fun TabCard(
 @Composable
 private fun CardPreview(
     tab: TabInfoDto, model: BrowserViewModel, prefs: StartPreferences, photo: ImageBitmap?, favorites: List<Site>,
-    section: StartSection, expanding: Boolean = false,
+    section: StartSection, expanding: Boolean = false, render: StartPageRender? = null,
 ) {
     val preview = model.previews.get(tab)
     val colors = MaterialTheme.colorScheme
     val privateMode = tab.mode == 1u
     val url = tab.confirmedUrl
     when {
+        render != null -> RenderedStartPreview(render)
         // Portrait cards share the viewport ratio. When an unselected preview unfolds,
         // keep its text width while the live document takes over the full page.
         preview != null -> Image(preview.asImageBitmap(), null, Modifier.fillMaxSize()

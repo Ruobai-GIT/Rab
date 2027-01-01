@@ -231,17 +231,17 @@ internal fun BoxScope.SegmentHighlight(
 ) {
     if (scrub != null) {
         val lens = sectionLens ?: rememberSectionLens(selected, count, inset, scrub)
-        val surface = Modifier.shadow((1.5f + 2f * lens.strength).dp, CircleShape, clip = false).drawBehind {
+        val surface = Modifier.shadow((1.5f + 1f * lens.strength).dp, CircleShape, clip = false).drawBehind {
             val held = lens.strength
             val corner = CornerRadius(size.height / 2f)
             drawRoundRect(fill.copy(alpha = .82f - .34f * held), cornerRadius = corner)
             drawRoundRect(Brush.verticalGradient(listOf(
-                Color.White.copy(alpha = .17f * held), Color.White.copy(alpha = .025f * held),
-                Color.White.copy(alpha = .085f * held),
+                Color.White.copy(alpha = .10f * held), Color.White.copy(alpha = .015f * held),
+                Color.White.copy(alpha = .045f * held),
             )), cornerRadius = corner)
             val rim = .6.dp.toPx()
             val half = rim / 2f
-            drawRoundRect(Color.White.copy(alpha = .06f + .12f * held),
+            drawRoundRect(Color.White.copy(alpha = .06f + .03f * held),
                 topLeft = Offset(half, half), size = Size(size.width - rim, size.height - rim),
                 cornerRadius = CornerRadius(corner.x - half), style = Stroke(rim))
         }

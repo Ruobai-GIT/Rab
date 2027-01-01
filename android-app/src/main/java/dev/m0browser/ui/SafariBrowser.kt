@@ -225,6 +225,7 @@ private fun BrowserContent(
     val previewing = session?.privateGroup == true && state.showTabsPanel
     val wallpaper = rememberWallpaper(prefs.wallpaper, (start && !privateMode) ||
         (session != null && !session.privateGroup && state.tabs.any { it.mode == 0u && it.confirmedUrl.isEmpty() }))
+    val startRender = rememberStartPageRender(tab, start && !privateMode, viewport)
     if (!covered) SafariSystemBars(if (state.showTabsPanel) previewing else privateMode || scannerOpen,
         startBackground = prefs.wallpaper.takeIf { start && !privateMode && !state.showTabsPanel })
     SafariTheme(privateMode) {
@@ -240,7 +241,7 @@ private fun BrowserContent(
             // Never leave an outgoing private grid underneath a normal page (or vice versa).
             val sameGroup = session?.privateGroup == privateMode
             if (session != null && (state.showTabsPanel || sameGroup)) {
-                SafariTabOverview(state, model, prefs, sections, wallpaper, session, progress, shrink, onPrivatePreview)
+                SafariTabOverview(state, model, prefs, sections, wallpaper, startRender, session, progress, shrink, onPrivatePreview)
             }
             val otherCard = motion.spreadId != null && motion.spreadId != tab?.tabId
             val previewOnly = state.showTabsPanel && (!sameGroup || otherCard)
@@ -256,7 +257,8 @@ private fun BrowserContent(
                 if (start && !privateMode) {
                     val background = if (session == null) Modifier else Modifier
                         .pageToTile(session, tab?.tabId, progress, wallpaper = true)
-                    StartBackground(prefs.wallpaper, wallpaper, Modifier.fillMaxSize().then(hiddenPage).then(background))
+                    StartBackground(prefs.wallpaper, wallpaper, Modifier.fillMaxSize().then(hiddenPage).then(background)
+                        .recordStartBackground(startRender))
                 }
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
@@ -301,7 +303,8 @@ private fun BrowserContent(
                                             startLists.removeState("initial")
                                         }
                                         StartPageTheme(prefs.wallpaper) {
-                                            SafariStartPage(state, model, prefs, section, scrub, onSelect = ::selectSection) {
+                                            SafariStartPage(state, model, prefs, section, scrub, onSelect = ::selectSection,
+                                                modifier = Modifier.recordStartContent(startRender)) {
                                                 model.showPanel(BrowserPanel.Start)
                                             }
                                         }

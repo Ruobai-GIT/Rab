@@ -33,6 +33,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.click as tap
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -725,6 +726,146 @@ class SafariUiTest {
             sampleFlight(name, frames, onFrame)
         } finally { rule.mainClock.autoAdvance = true }
         rule.waitForIdle()
+    }
+
+    // Compare the visible content, including glyph/row edges, instead of allowing
+    // a largely empty background to hide a missing recent/frequent/history list.
+    private fun assertStartRenderPixels(source: Bitmap, preview: Bitmap, regions: List<Rect>, label: String) {
+        val expected = Bitmap.createScaledBitmap(source, preview.width, preview.height, true)
+        try {
+            for ((index, region) in regions.withIndex()) {
+                val sx = preview.width.toFloat() / source.width
+                val sy = preview.height.toFloat() / source.height
+                val left = (region.left * sx).toInt().coerceIn(3, preview.width - 4)
+                val right = (region.right * sx).toInt().coerceIn(left + 1, preview.width - 3)
+                val top = (region.top * sy).toInt().coerceIn(3, preview.height - 4)
+                val bottom = (region.bottom * sy).toInt().coerceIn(top + 1, preview.height - 3)
+                fun difference(a: Int, b: Int): Int = maxOf(
+                    kotlin.math.abs(Color.red(a) - Color.red(b)),
+                    kotlin.math.abs(Color.green(a) - Color.green(b)),
+                    kotlin.math.abs(Color.blue(a) - Color.blue(b)))
+                var edges = 0
+                var missing = 0
+                var error = 0L
+                for (y in top until bottom) for (x in left until right) {
+                    val pixel = expected.getPixel(x, y)
+                    if (maxOf(difference(pixel, expected.getPixel(x + 2, y)),
+                            difference(pixel, expected.getPixel(x, y + 2))) < 36) continue
+                    // A one-pixel raster/rounding shift is allowed; missing text or
+                    // a replaced scroll slice still has no matching nearby pixel.
+                    var nearest = 255
+                    for (dy in -1..1) for (dx in -1..1) {
+                        nearest = minOf(nearest, difference(pixel, preview.getPixel(x + dx, y + dy)))
+                    }
+                    edges++
+                    error += nearest
+                    if (nearest > 48) missing++
+                }
+                assertTrue("$label region$index must contain real row/text detail: $edges", edges >= 60)
+                assertTrue("$label region$index lost content: missing=$missing/$edges error=$error",
+                    missing.toFloat() / edges < .32f && error.toFloat() / edges < 24f)
+            }
+        } finally { if (expected !== source) expected.recycle() }
+    }
+
+    @Test
+    fun selectedStartPageKeepsRealRowsAndScrollThroughTheCardHandoff() {
+        val bridge = M0TestSupport.app().getBrowserBridgeBlocking(timeoutMs = 10_000L)
+        val fixture = java.util.UUID.randomUUID().toString()
+        // Normal committed visits through the real bridge, without network loads
+        // or changing the live tab's navigation/view ownership.
+        val seed = requireNotNull(bridge.openTab(0u, false).tabs.lastOrNull()?.tabId)
+        try {
+            var binding = bridge.bindView(seed)
+            repeat(24) { index ->
+                val url = "https://${if (index % 2 == 0) "amber" else "violet"}.render.test/$fixture/$index"
+                binding = bridge.beginNavigation(binding, url, "duckduckgo", "address_bar", url)
+                bridge.applyPageEvent(binding, "page_started", url, "", 0, false)
+                bridge.applyPageEvent(binding, "page_commit_visible", url, "", 0, false)
+                bridge.applyPageEvent(binding, "title_changed", "", "Render fixture $index", 0, false)
+                assertEquals(1u, bridge.applyPageEvent(binding, "page_finished", url, "", 0, false).persistedVisitCount)
+            }
+        } finally { bridge.closeTab(seed) }
+        prepareScrollableStartPage()
+        val density = rule.activity.resources.displayMetrics.density
+        fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        fun checkHandoff(label: String, markerTexts: List<String>, toolbar: Boolean) {
+            val page = bounds("start_page")
+            val regions = markerTexts.map { text ->
+                val marker = rule.onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val region = Rect(18f * density, (marker.top - page.top - 3f * density).coerceAtLeast(0f),
+                    page.width - 18f * density,
+                    minOf(marker.bottom - page.top + 95f * density, page.height * .82f))
+                assertTrue("$label marker needs a visible content band: $text $region", region.height > 40f * density)
+                region
+            }
+            val source = rule.onNodeWithTag("start_page").captureToImage().asAndroidBitmap()
+            var beforeParked: Bitmap? = null
+            fun terminalFrame(index: Int) {
+                val progress = overviewChromeFrame().browse.progress
+                if (progress <= .995f || progress >= 1f) return
+                val visible = pageFlightFrame().visible
+                val root = rule.onRoot().captureToImage().asAndroidBitmap()
+                try {
+                    val left = visible.left.toInt().coerceAtLeast(0)
+                    val top = visible.top.toInt().coerceAtLeast(0)
+                    val width = visible.width.toInt().coerceAtMost(root.width - left)
+                    val height = visible.height.toInt().coerceAtMost(root.height - top)
+                    beforeParked?.recycle()
+                    beforeParked = Bitmap.createBitmap(root, left, top, width, height)
+                } finally { root.recycle() }
+                frame("71-$label-contact-" + index)
+            }
+            try {
+                if (toolbar) {
+                    rule.mainClock.autoAdvance = false
+                    try {
+                        click("tabs_button")
+                        sampleFlight("71-$label", 1..32, ::terminalFrame)
+                    } finally { rule.mainClock.autoAdvance = true }
+                    rule.waitForIdle()
+                } else {
+                    val window = rule.onRoot().fetchSemanticsNode().boundsInRoot
+                    val center = window.center + Offset(0f, -window.height * .09f)
+                    touchPair(center, window.width * .33f, start = true)
+                    touchPair(center, window.width * .12f, duration = 180L)
+                    sampleRelease("71-$label", frames = 1..32, onFrame = ::terminalFrame)
+                }
+                val preview = rule.onNodeWithTag("start_render_$tabId", useUnmergedTree = true)
+                    .assertIsDisplayed().captureToImage().asAndroidBitmap()
+                try {
+                    assertStartRenderPixels(source, preview, regions, "$label source-to-card")
+                    if (ValueAnimator.areAnimatorsEnabled()) {
+                        val contact = requireNotNull(beforeParked) { "$label must sample the final live face" }
+                        val contactRegions = regions.map { region -> Rect(
+                            region.left * contact.width / source.width, region.top * contact.height / source.height,
+                            region.right * contact.width / source.width, region.bottom * contact.height / source.height) }
+                        assertStartRenderPixels(contact, preview, contactRegions, "$label contact-to-card")
+                    }
+                } finally { preview.recycle() }
+                frame("71-$label-parked")
+                click("tabs_done")
+            } finally { source.recycle(); beforeParked?.recycle(); rule.mainClock.autoAdvance = true }
+        }
+        fun centerMarkers(container: String, texts: List<String>) {
+            // Frequent precedes recent in a separate lazy item; locating it first keeps
+            // both headings in the viewport before centering their combined span.
+            rule.onNodeWithTag(container).performScrollToNode(hasText(texts.first()))
+            val markers = texts.map { rule.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+            val center = (markers.minOf { it.top } + markers.maxOf { it.bottom }) / 2f
+            val delta = center - bounds("start_page").center.y
+            rule.onNodeWithTag(container).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+            rule.waitForIdle()
+            texts.forEach { rule.onNodeWithText(it).assertIsDisplayed() }
+            withTaggedSemantics(container) { assertTrue(it[SemanticsProperties.VerticalScrollAxisRange].value() > 0f) }
+        }
+        centerMarkers("start_content", listOf("经常访问", "最近访问"))
+        checkHandoff("home-scrolled", listOf("经常访问", "最近访问"), toolbar = false)
+        click("history")
+        centerMarkers("content_history", listOf("Render fixture 10"))
+        checkHandoff("history-scrolled", listOf("Render fixture 10"), toolbar = true)
+        rule.onNodeWithTag("history").assertIsSelected()
+        rule.onNodeWithText("Render fixture 10").assertIsDisplayed()
     }
 
     @Test

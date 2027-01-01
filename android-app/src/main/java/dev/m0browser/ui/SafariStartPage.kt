@@ -85,14 +85,14 @@ internal fun startFavorites(state: BrowserUiState, prefs: StartPreferences): Lis
 
 @Composable
 internal fun SafariStartPage(state: BrowserUiState, model: BrowserViewModel, prefs: StartPreferences,
-    section: StartSection, scrub: SectionScrub, onSelect: (StartSection) -> Unit, edit: () -> Unit) {
+    section: StartSection, scrub: SectionScrub, onSelect: (StartSection) -> Unit, modifier: Modifier = Modifier, edit: () -> Unit) {
     var editingFavorite by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val scrolls = StartSection.entries.map { rememberLazyListState() }
     val slide = remember { SectionSlide(section) }
     LaunchedEffect(section) { slide.moveTo(section) }
     val moving = slide.from != slide.to || slide.to != section
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("start_page"), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(modifier.fillMaxSize().testTag("start_page"), contentAlignment = Alignment.TopCenter) {
         val columns = if (maxWidth < 295.dp) 3 else 4
         val margin = (maxWidth * .043f).coerceIn(12.dp, 22.dp)
         val tileSize = (((maxWidth - margin * 2) / columns) * .805f).coerceIn(48.dp, 80.dp)

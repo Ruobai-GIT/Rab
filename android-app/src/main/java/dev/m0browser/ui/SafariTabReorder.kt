@@ -63,12 +63,21 @@ internal class LiftedTab(
     var moved by mutableStateOf(false)
     var finger by mutableStateOf(start)
     private val origin = item.offset
+    private var pendingViewport: Pair<Int, Int>? = null
     val settle = Animatable(1f)
     val lift = Animatable(0f)
 
     fun pinViewport() {
-        // Prevent LazyGrid from scrolling to chase a displaced first-visible key.
-        grid.requestScrollToItem(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset)
+        pendingViewport = grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset
+    }
+
+    fun applyViewportPin() {
+        val (index, offset) = pendingViewport ?: return
+        pendingViewport = null
+        // The request suppresses key anchoring for only the next measure. Apply it
+        // after the preview order is composed, so an old-order measure cannot use
+        // it up before the first visible card moves to its new slot.
+        grid.requestScrollToItem(index, offset)
     }
 
     // Hit-test the final slots, not the moving cards. Keep the previous slot in
