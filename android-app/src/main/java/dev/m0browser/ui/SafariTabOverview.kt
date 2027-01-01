@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -142,8 +144,17 @@ internal fun SafariTabOverview(
     SideEffect { session.canSpread = canSpread }
     SafariTheme(privateGroup) {
         val colors = MaterialTheme.colorScheme
-        val overviewAlpha = SafariMotion.showOverview(progress.value)
-        val backdropAlpha = (1f - overviewAlpha) * SafariMotion.smooth(progress.value / .36f)
+        val floating = session.motion.pinchFloat.floatValue
+        val overviewAlpha = SafariMotion.showOverview(progress.value) * (1f - .92f * floating)
+        val backdropReveal = (1f - overviewAlpha) * SafariMotion.smooth(progress.value / .36f)
+        val backdropAlpha = backdropReveal * (1f - floating)
+        if (floating > 0f) {
+            // Show the overview's material behind the moving page. A full-screen
+            // copy of the same document obscures the outline of the floating card.
+            val shade = Brush.linearGradient(listOf(colors.background,
+                lerp(colors.background, colors.primary, .11f), colors.background))
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = backdropReveal * floating }.background(shade))
+        }
         if (backdropPreview != null && backdropAlpha > 0f) {
             Image(backdropPreview.asImageBitmap(), null,
                 Modifier.fillMaxSize().graphicsLayer {
@@ -153,7 +164,7 @@ internal fun SafariTabOverview(
                 }.blur(24.dp), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .20f * backdropAlpha)))
         }
-        Column(Modifier.fillMaxSize().blur(12.dp * (1f - overviewAlpha))
+        Column(Modifier.fillMaxSize().blur((12f * (1f - overviewAlpha) + 7f * floating).dp)
             .background(colors.background.copy(alpha = overviewAlpha)).testTag("tab_overview")
             .then(if (state.showTabsPanel && settled) Modifier else Modifier.clearAndSetSemantics { })
             .safeDrawingPadding(),
@@ -242,7 +253,7 @@ internal fun SafariTabOverview(
             }
         }
         Box(Modifier.fillMaxSize().zIndex(1f).safeDrawingPadding(), contentAlignment = Alignment.BottomCenter) {
-            SafariOverviewChrome(progress, compactProgress, privateGroup, state.tabs.count { it.mode == 0u },
+            SafariOverviewChrome(progress, floating, compactProgress, privateGroup, state.tabs.count { it.mode == 0u },
                 state.privateSupported, settled && canAct(), onNew = { newTab() }, onGroup = { session.privateGroup = it },
                 onDone = {
                     if (tabs.isEmpty() || tabs.any { it.isSelected }) dismiss()

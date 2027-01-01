@@ -166,6 +166,11 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
     val progress = mutableFloatStateOf(if (initiallyOpen) 1f else 0f)
     var pan by mutableStateOf(Offset.Zero)
         private set
+    var pinchAnchor by mutableStateOf(Offset.Zero)
+        private set
+    // A document pinch can hold a freely floating page without giving the grid
+    // its final slot. Keep the mix continuous when the release spring takes over.
+    val pinchFloat = mutableFloatStateOf(0f)
     var dragging by mutableStateOf(false)
         private set
     var spreadId by mutableStateOf<String?>(null)
@@ -178,7 +183,11 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
     private var fromGesture = false
     private var animationVelocity = 0f
 
-    fun begin(card: String? = null) {
+    fun begin(card: String? = null, anchor: Offset? = null) {
+        if (anchor != null) {
+            if (pinchFloat.floatValue == 0f) pinchAnchor = anchor
+            pinchFloat.floatValue = 1f
+        }
         rebound = null
         gestureBack.isEnabled = true
         dragging = true
@@ -209,6 +218,7 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
         val end = if (open) 1f else 0f
         val start = progress.floatValue
         val startPan = pan
+        val startFloat = pinchFloat.floatValue
         // A button or Back can reverse an unfinished flight. Inherit the velocity
         // of the last displayed frame, just as a release inherits the fingers.
         val initialVelocity = overviewReleaseVelocity(start, if (fromGesture) speed else animationVelocity)
@@ -227,7 +237,11 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
                     // then carry it into the card/page destination as the spring settles.
                     val travelled = if (open) (t - start) / (1f - start).coerceAtLeast(.0001f)
                         else (start - t) / start.coerceAtLeast(.0001f)
-                    pan = startPan * (1f - SafariMotion.smooth(travelled))
+                    val remaining = 1f - SafariMotion.smooth(travelled)
+                    pan = startPan * remaining
+                    // On cancellation the page stays in the free gesture path
+                    // all the way back. Only a committed pinch docks into the grid.
+                    if (open) pinchFloat.floatValue = startFloat * remaining
                 }
             }
         }
@@ -235,6 +249,8 @@ internal class OverviewMotion(initiallyOpen: Boolean) {
             progress.floatValue = end
             animationVelocity = 0f
             pan = Offset.Zero
+            pinchFloat.floatValue = 0f
+            pinchAnchor = Offset.Zero
             spreadId = null
             rebound = null
         }
@@ -350,18 +366,22 @@ internal fun Modifier.pageToTile(
         return@graphicsLayer
     }
     val tile = session.destination(tabId)
-    // The first half holds the page's center while it becomes a floating card. The
-    // second half carries that card to its grid slot. Reversing progress gives the
-    // same centered pause on the way back into the page.
-    // While the fingers are down, keep the live page under their moving centroid.
-    // After release, OverviewMotion eases this offset into the card/page endpoint.
-    val follow = session.motion.pan
+    // Buttons and opening an existing tile use the two-part flight. A pinch from
+    // the document scales around its own focal point until the release handoff.
+    val free = session.motion.pinchFloat.floatValue
     val floatEnd = SafariMotion.pageFloatEnd
     val floatProgress = SafariMotion.smooth(t / floatEnd)
-    val tileProgress = SafariMotion.smooth((t - floatEnd) / (1f - floatEnd))
+    val dock = SafariMotion.smooth((t - floatEnd) / (1f - floatEnd))
+    val tileProgress = dock * (1f - free)
+    val freeScaleProgress = 1f - (1f - t) * (1f - .74f * t)
+    fun scaleBetween(staged: Float, end: Float): Float {
+        val held = 1f + (end - 1f) * freeScaleProgress
+        return staged + (held - staged) * free
+    }
     if (tile == null) {
         val body = session.pageBounds
-        val scale = 1f + (.46f - 1f) * floatProgress
+        val scale = scaleBetween(1f + (.46f - 1f) * floatProgress, .46f)
+        val follow = session.motion.pan + session.motion.pinchAnchor * ((1f - scale) * free)
         val centeredX = body.width * (1f - scale) * .5f
         val centeredY = body.height * (1f - scale) * .5f
         transformOrigin = TransformOrigin(0f, 0f)
@@ -385,8 +405,10 @@ internal fun Modifier.pageToTile(
         val visible = tile.intersect(session.gridBounds)
         val endScale = tile.width / body.width
         val centerScale = (endScale * 1.14f).coerceAtMost(.64f).coerceAtLeast(endScale)
-        val scale = if (t <= floatEnd) 1f + (centerScale - 1f) * floatProgress
+        val stagedScale = if (t <= floatEnd) 1f + (centerScale - 1f) * floatProgress
             else centerScale + (endScale - centerScale) * tileProgress
+        val scale = scaleBetween(stagedScale, endScale)
+        val follow = session.motion.pan + session.motion.pinchAnchor * ((1f - scale) * free)
         val centeredX = body.width * (1f - scale) * .5f
         val centeredY = body.height * (1f - scale) * .5f
         val tileX = tile.left - body.left
@@ -414,6 +436,6 @@ internal fun Modifier.pageToTile(
         if (!wallpaper) shadowElevation = 12.dp.toPx() * floatProgress * (1f - tileProgress)
         // A translucent live document over the stationary preview produces duplicate text.
         // Only placeholders (whose cards are icons) dissolve. Web pages stay opaque to contact.
-        if (placeholder) alpha = SafariMotion.smooth((1f - t) / .16f)
+        if (placeholder) alpha = maxOf(free, SafariMotion.smooth((1f - t) / .16f))
     }
 }

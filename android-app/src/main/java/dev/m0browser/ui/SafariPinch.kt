@@ -53,7 +53,8 @@ internal fun Modifier.overviewPinch(
             val original = origin.selectedTab
             // Keep the full screen for the animation, but exclude both floating controls
             // and system gestures from two-finger starts.
-            val pageArea = viewport.value.let { it.copy(bottom = it.bottom - controls.intValue) }
+            val page = viewport.value
+            val pageArea = page.copy(bottom = page.bottom - controls.intValue)
             if (opening && (original == null || !pageArea.contains(down.position))) return@awaitEachGesture
             var event = awaitPointerEvent(pass)
             while (event.changes.size == 1) {
@@ -128,7 +129,7 @@ internal fun Modifier.overviewPinch(
                                 if (opening && original?.mode == 0u) model.capturePreviewForMotion()
                                 tracking = true
                                 owned = true
-                                motion.begin(card)
+                                motion.begin(card, anchor = if (opening) center - page.center else null)
                             }
                             pull = (delta - slop) / travel
                             // Stay linear over the useful travel, then ease into the
@@ -138,9 +139,11 @@ internal fun Modifier.overviewPinch(
                             amount = if (excess <= 0f) raw else .84f + .16f * excess / (.16f + excess)
                             val position = if (opening) amount else 1f - amount
                             val movement = (changes[0].position + changes[1].position) / 2f - center
-                            val drift = movement * (.65f / (1f + movement.getDistance() * .65f / followLimit))
+                            val gain = if (opening) 1f else .65f
+                            val limit = if (opening) maxOf(followLimit, page.width * .26f) else followLimit
+                            val drift = movement * (gain / (1f + movement.getDistance() * gain / limit))
                             val combined = initialPan + drift
-                            motion.drag(position, combined / maxOf(1f, combined.getDistance() / followLimit))
+                            motion.drag(position, combined / maxOf(1f, combined.getDistance() / limit))
                             tracker.addPosition(changes.first().uptimeMillis, Offset(position * travel, 0f))
                         }
                     }

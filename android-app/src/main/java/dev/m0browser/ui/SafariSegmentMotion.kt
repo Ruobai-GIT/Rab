@@ -23,8 +23,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -160,11 +166,32 @@ internal fun BoxScope.SegmentHighlight(
     val drag = scrub?.position
     val target = drag ?: (scrub?.pressedIndex ?: selected).toFloat()
     val center = animateFloatAsState(target, if (drag != null) snap() else
-        spring(dampingRatio = .88f, stiffness = 640f, visibilityThreshold = .001f), label = "segment center")
-    val tail = animateFloatAsState(target, spring(dampingRatio = 1f, stiffness = 340f, visibilityThreshold = .001f),
+        spring(dampingRatio = .88f, stiffness = if (scrub != null) 850f else 640f,
+            visibilityThreshold = .001f), label = "segment center")
+    val tail = animateFloatAsState(target, spring(dampingRatio = 1f, stiffness = if (scrub != null) 450f else 340f,
+        visibilityThreshold = .001f),
         label = "segment trailing edge")
     val lift = animateFloatAsState(if (scrub?.held == true) 1f else 0f,
         spring(dampingRatio = .82f, stiffness = 900f), label = "segment lift")
+    val surface = if (scrub == null) {
+        Modifier.shadow(1.5.dp, CircleShape).background(fill, CircleShape)
+            .border(.65.dp, Color.White.copy(alpha = .19f), CircleShape)
+    } else Modifier.drawBehind {
+        val held = lift.value
+        val corner = CornerRadius(size.height / 2f)
+        drawRoundRect(fill.copy(alpha = .82f - .34f * held), cornerRadius = corner)
+        if (held > .01f) {
+            drawRoundRect(Brush.verticalGradient(listOf(
+                Color.White.copy(alpha = .17f * held), Color.White.copy(alpha = .025f * held),
+                Color.White.copy(alpha = .085f * held),
+            )), cornerRadius = corner)
+        }
+        val rim = .6.dp.toPx()
+        val half = rim / 2f
+        drawRoundRect(Color.White.copy(alpha = .06f + .25f * held),
+            topLeft = Offset(half, half), size = Size(size.width - rim, size.height - rim),
+            cornerRadius = CornerRadius(corner.x - half), style = Stroke(rim))
+    }
     Box(Modifier.matchParentSize()) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(1f / count).graphicsLayer {
             val position = (drag ?: center.value).coerceIn(0f, count - 1f)
@@ -173,8 +200,7 @@ internal fun BoxScope.SegmentHighlight(
             translationX = (position - gap * .105f) * size.width * direction
             scaleX = 1f + stretch + lift.value * .045f
             scaleY = 1f - stretch * .28f + lift.value * .095f
-        }.padding(inset).shadow(1.5.dp, CircleShape).background(fill, CircleShape)
-            .border(.65.dp, Color.White.copy(alpha = .19f), CircleShape)
+        }.padding(inset).then(surface)
             .then(if (scrub == null) Modifier else Modifier.testTag("section_highlight")))
     }
 }

@@ -361,6 +361,7 @@ private fun BrowserContent(
                                 onBack = ::goBack, canGoBack = inLibrary || state.canGoBack,
                                 start = start, compact = compact, onExpand = { collapse.floatValue = 0f },
                                 editProgress = edit, compactProgress = shrink, controlsReady = controlsReady, overviewProgress = progress,
+                                pinchFloat = motion.pinchFloat.floatValue,
                                 previewOnly = previewOnly,
                                 addressTarget = Modifier.onGloballyPositioned {
                                     addressTarget.value = Rect(it.positionInRoot(), it.size.toSize())

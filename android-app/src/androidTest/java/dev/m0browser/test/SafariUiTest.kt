@@ -699,6 +699,28 @@ class SafariUiTest {
         fun document() = rule.onNodeWithTag("document_viewport", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val initialDocument = document()
+        // An off-center pinch should shrink toward its starting midpoint and
+        // stay there even when the amount is sufficient to open the overview.
+        val anchor = middle + Offset(8 * step, -8 * step)
+        touchPair(anchor, 34 * step, start = true)
+        try {
+            touchPair(anchor, 11 * step, duration = 150)
+            val held = document()
+            assertTrue("deep pinch should create a compact floating page: $held",
+                held.width < initialDocument.width * .60f)
+            assertTrue("page did not shrink toward the touch midpoint: $initialDocument -> $held",
+                held.center.x > initialDocument.center.x + 3 * step &&
+                    held.center.y < initialDocument.center.y - 3 * step)
+            rule.onNodeWithTag("close_tab_" + tabId).assertDoesNotExist()
+            touchPair(anchor + Offset(5 * step, -4 * step), 11 * step, duration = 80)
+            val moved = document()
+            assertEquals(held.width, moved.width, 2f)
+            assertTrue("deep pinch should continue to move at constant span: $held -> $moved",
+                moved.center.x > held.center.x + 2 * step && moved.center.y < held.center.y - step)
+            touchPair(anchor, 34 * step, duration = 180)
+            assertEquals(initialDocument, document())
+        } finally { releasePair() }
+        rule.onNodeWithTag("tab_overview").assertDoesNotExist()
         touchPair(middle, 36 * step, start = true)
         touchPair(middle, 24 * step)
         try {
@@ -2375,6 +2397,43 @@ class SafariUiTest {
                 rule.onNodeWithTag("library_sheet").assertDoesNotExist()
                 assertEquals(resting, bounds("address_capsule"))
                 frame("35-dark-" + tag)
+            }
+            if (captureMotion && ValueAnimator.areAnimatorsEnabled()) {
+                val home = bounds("start_home").center
+                val history = bounds("history").center
+                rule.onRoot().performTouchInput { down(home) }
+                try {
+                    rule.onRoot().performTouchInput { moveTo((home + history) / 2f, 95L) }
+                    rule.onNodeWithTag("start_home").assertIsSelected()
+                    frame("69-reference-section-drag")
+                    rule.onRoot().performTouchInput { moveTo(history, 95L) }
+                    rule.onNodeWithTag("start_home").assertIsSelected()
+                    frame("69-reference-section-held")
+                } finally {
+                    rule.mainClock.autoAdvance = false
+                    try {
+                        rule.onRoot().performTouchInput { up() }
+                        sampleFlight("69-reference-section", 1..10)
+                    } finally { rule.mainClock.autoAdvance = true }
+                }
+                rule.onNodeWithTag("history").assertIsSelected()
+                frame("69-reference-section-history")
+                click("start_home")
+                val window = rule.onRoot().fetchSemanticsNode().boundsInRoot
+                val unit = window.width / 100f
+                val focal = window.center + Offset(9 * unit, -9 * unit)
+                frame("70-reference-pinch-start")
+                touchPair(focal, 33 * unit, start = true)
+                try {
+                    touchPair(focal, 23 * unit, duration = 120L)
+                    frame("70-reference-pinch-early")
+                    touchPair(focal + Offset(5 * unit, -3 * unit), 12 * unit, duration = 160L)
+                    frame("70-reference-pinch-held")
+                } finally { sampleRelease("70-reference-pinch-dock") }
+                rule.onNodeWithTag("tab_overview").assertIsDisplayed()
+                frame("70-reference-pinch-grid")
+                click("tabs_done")
+                assertEquals(resting, bounds("address_capsule"))
             }
             pageAction("menu_edit_start")
             backgroundChoices(true)

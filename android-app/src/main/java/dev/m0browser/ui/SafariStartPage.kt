@@ -102,7 +102,8 @@ internal fun SafariStartPage(state: BrowserUiState, model: BrowserViewModel, pre
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     // Keep section content anchored. Only the selector capsule travels;
                     // the old and new lists exchange opacity at the same coordinates.
-                    alpha = if (target == slide.from) 1f - slide.progress else slide.progress
+                    val mix = SafariMotion.smooth(slide.progress)
+                    alpha = if (target == slide.from) 1f - mix else mix
                 }.testTag("section_page_${target.tag}"), contentAlignment = Alignment.TopCenter) {
                     val scroll = scrolls[target.ordinal]
                     if (target == StartSection.Home) {

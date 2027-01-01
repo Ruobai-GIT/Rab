@@ -1,6 +1,5 @@
 package dev.m0browser.ui
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -25,8 +24,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.m0browser.browser.core.TabInfoDto
 import kotlin.math.abs
@@ -113,28 +114,31 @@ internal class SectionSlide(initial: StartSection) {
 @Composable
 internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modifier: Modifier, onSelect: (StartSection) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Box(modifier.rabGlass(CircleShape, 3.dp).background(colors.onSurface.copy(.06f))
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+    val glassLift = animateFloatAsState(if (scrub.held) 1f else 0f,
+        tween(if (scrub.held) 85 else 125, easing = SafariMotion.settle), label = "section lens")
+    Box(modifier.rabGlass(CircleShape, 2.dp).background(colors.onSurface.copy(.045f))
         .selectableGroup().testTag("start_sections").scrubSections(scrub, section, onSelect)) {
         SegmentHighlight(section.ordinal, StartSection.entries.size, colors.background, 4.dp, scrub)
         Row(Modifier.fillMaxWidth()) {
             StartSection.entries.forEach { item ->
                 val source = remember { MutableInteractionSource() }
                 val active = item == section
-                val preview = scrub.position?.roundToInt() ?: scrub.pressedIndex ?: section.ordinal
-                val weight = animateFloatAsState(if (item.ordinal == preview) 1f else 0f, tween(115), label = "section icon")
-                val tint by animateColorAsState(if (item.ordinal == preview) colors.primary else colors.onSurface,
-                    tween(115, easing = SafariMotion.settle), label = "section tint")
                 Box(Modifier.weight(1f).height(48.dp).testTag(item.tag)
                     .selectable(active, source, indication = null, role = Role.Tab, onClick = { onSelect(item) }),
                     contentAlignment = Alignment.Center) {
                     Icon(item.icon, item.title, Modifier.size(if (item == StartSection.Reading) 26.dp else 20.dp)
                         .pressFeedback(source, .88f).graphicsLayer {
-                            val coverage = scrub.position?.let { (1f - abs(it - item.ordinal)).coerceAtLeast(0f) }
-                                ?: weight.value
-                            alpha = .66f + .34f * coverage
-                            scaleX = .96f + (if (scrub.held) .13f else .06f) * coverage
-                            scaleY = scaleX
-                        }, tint)
+                            val lens = scrub.position ?: (scrub.pressedIndex ?: section.ordinal).toFloat()
+                            val distance = item.ordinal - lens
+                            val coverage = (1f - abs(distance) / .95f).coerceAtLeast(0f) * glassLift.value
+                            // The highlight changes the glyph only as it passes
+                            // over it. The button and its hit target stay put.
+                            alpha = .90f + .10f * maxOf(coverage, if (active) 1f else 0f)
+                            scaleX = 1f + .24f * coverage
+                            scaleY = 1f + .075f * coverage
+                            translationX = 4.dp.toPx() * distance * coverage * direction
+                        }, colors.onSurface)
                 }
             }
         }

@@ -11,6 +11,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -87,9 +89,16 @@ internal fun Modifier.overviewSideLayer(geometry: OverviewChromeGeometry, editin
     translationY = geometry.sideTranslationY.dp.toPx()
 }
 
+/** The floating page remains sharp while the controls behind it fall out of focus. */
+internal fun Modifier.pinchChromeBlur(progress: Float, floating: Float): Modifier {
+    val radius = 9.dp * (SafariMotion.smooth(progress / .36f) * floating)
+    return if (radius > 0.dp) blur(radius, BlurredEdgeTreatment.Unbounded) else this
+}
+
 @Composable
 internal fun SafariOverviewChrome(
     progress: State<Float>,
+    pinchFloat: Float,
     compactProgress: State<Float>,
     privateGroup: Boolean,
     normalCount: Int,
@@ -111,7 +120,8 @@ internal fun SafariOverviewChrome(
             this[OverviewChrome.Progress] = overview
             this[OverviewChrome.SurfaceAlpha] = surfaceAlpha
             this[OverviewChrome.ContentAlpha] = contentAlpha
-        }.blockWhen(!enabled).padding(horizontal = geometry.inset.dp, vertical = geometry.outer.dp),
+        }.blockWhen(!enabled).pinchChromeBlur(overview, pinchFloat)
+            .padding(horizontal = geometry.inset.dp, vertical = geometry.outer.dp),
             horizontalArrangement = Arrangement.spacedBy(geometry.gap.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(side).height(buttonHeight).overviewSideLayer(geometry), contentAlignment = Alignment.Center) {

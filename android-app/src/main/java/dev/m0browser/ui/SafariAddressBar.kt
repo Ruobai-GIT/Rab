@@ -83,6 +83,7 @@ internal fun SafariAddressBar(
     compactProgress: State<Float>,
     controlsReady: Boolean,
     overviewProgress: State<Float>,
+    pinchFloat: Float,
     previewOnly: Boolean,
     addressTarget: Modifier,
 ) = SafariTheme(privateMode = false) {
@@ -124,7 +125,7 @@ internal fun SafariAddressBar(
             this[OverviewChrome.Progress] = overview
             this[OverviewChrome.SurfaceAlpha] = surfaceAlpha
             this[OverviewChrome.ContentAlpha] = contentAlpha
-        }.blockWhen(!browsing).padding(horizontal = margin, vertical = outer),
+        }.blockWhen(!browsing).pinchChromeBlur(overview, pinchFloat).padding(horizontal = margin, vertical = outer),
             verticalAlignment = Alignment.CenterVertically) {
             // The two circles fade in place while the compact URL retains a 48 dp target.
             Box(Modifier.width((side + gap) * (1f - editing)).height(buttonHeight), contentAlignment = Alignment.CenterStart) {
