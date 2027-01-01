@@ -305,21 +305,34 @@ class SafariUiTest {
         val window = rule.activity.window
         val ready = CountDownLatch(1)
         var status = -1
+        var attempts = 0
+        val handler = Handler(Looper.getMainLooper())
         val bitmap = M0TestSupport.runOnMainSyncReturn {
             check(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
             check(host.currentSnapshot().tabs.none { it.mode == 1u })
             val decor = window.decorView
             val image = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+            fun copyFrame() {
+                attempts++
+                PixelCopy.request(window, image, { result ->
+                    if (result == PixelCopy.ERROR_TIMEOUT && attempts < 3) {
+                        handler.postDelayed({ copyFrame() }, 16L)
+                    } else {
+                        status = result
+                        ready.countDown()
+                    }
+                }, handler)
+            }
             decor.postOnAnimation {
                 decor.postOnAnimation {
-                    PixelCopy.request(window, image, { status = it; ready.countDown() }, Handler(Looper.getMainLooper()))
+                    copyFrame()
                 }
             }
             image
         }
         try {
             assertTrue(ready.await(8, TimeUnit.SECONDS))
-            assertEquals(PixelCopy.SUCCESS, status)
+            assertEquals("PixelCopy status $status after $attempts attempt(s)", PixelCopy.SUCCESS, status)
             File(reports, "motion-$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             inspect(bitmap)
         } finally {
