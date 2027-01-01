@@ -373,9 +373,12 @@ internal fun Modifier.pageToTile(
     val floatProgress = SafariMotion.smooth(t / floatEnd)
     val dock = SafariMotion.smooth((t - floatEnd) / (1f - floatEnd))
     val tileProgress = dock * (1f - free)
-    val freeScaleProgress = 1f - (1f - t) * (1f - .74f * t)
+    // Reach the compact preview before the gesture's soft endpoint.
+    val freeScaleProgress = SafariMotion.smooth(t / .84f)
     fun scaleBetween(staged: Float, end: Float): Float {
-        val held = 1f + (end - 1f) * freeScaleProgress
+        // The fingers hold a preview smaller than its grid slot. Releasing the
+        // pinch keeps this first geometry, then grows it into the card as free fades.
+        val held = 1f + (end * .85f - 1f) * freeScaleProgress
         return staged + (held - staged) * free
     }
     if (tile == null) {
