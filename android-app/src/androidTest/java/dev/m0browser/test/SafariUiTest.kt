@@ -560,6 +560,8 @@ class SafariUiTest {
     @Test
     fun slidingTheSelectedSectionPreviewsWithoutSwitchingUntilRelease() {
         fun bounds(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val density = rule.activity.resources.displayMetrics.density
+        val slots = listOf("start_home", "library", "reading", "history").associateWith(::bounds)
         val origin = bounds("start_home").center
         val end = bounds("history").center
         val step = (end - origin) / 3f
@@ -574,11 +576,13 @@ class SafariUiTest {
             rule.onNodeWithTag("cancel_edit").assertDoesNotExist()
             assertEquals(top, bounds("start_sections"))
             assertEquals(bar, bounds("address_capsule"))
+            for ((tag, slot) in slots) assertEquals("fixed selectable $tag", slot, bounds(tag))
         }
         fun downAndMove() {
             rule.onRoot().performTouchInput { down(origin); moveTo(origin + step * 1.8f, 90L) }
         }
         val samples = mutableListOf("index,expectedX,actualX,width,height")
+        val lensSamples = mutableListOf("index,left,top,right,bottom,trackBottom,booksCenter,readingCenter")
         rule.onRoot().performTouchInput { down(origin) }
         try {
             for (i in 0..6) {
@@ -588,7 +592,29 @@ class SafariUiTest {
                 val pill = bounds("section_highlight")
                 assertEquals(point.x, pill.center.x, 3f)
                 assertTrue("expected lift: $pill vs $resting", pill.height > resting.height)
+                assertTrue("pressed lens must extend below the fixed track: $pill vs $top",
+                    pill.bottom >= top.bottom + 1.5f * density && pill.bottom <= top.bottom + 4f * density)
+                if (i == 0) frame("59-section-lens-pressed")
+                if (i == 3) {
+                    val books = slots.getValue("library").center.x
+                    val reading = slots.getValue("reading").center.x
+                    val nearBooks = if (books < reading) pill.left else pill.right
+                    val nearReading = if (books < reading) pill.right else pill.left
+                    assertTrue("lens edge must cross the book glyph: $pill at $books",
+                        kotlin.math.abs(nearBooks - books) < 9f * density)
+                    assertTrue("lens edge must cross the reading glyph: $pill at $reading",
+                        kotlin.math.abs(nearReading - reading) < 12f * density)
+                    for ((tag, title) in listOf("library" to "书签", "reading" to "阅读列表")) {
+                        rule.onAllNodesWithTag(tag).assertCountEquals(1)
+                        withTaggedSemantics(tag) { config ->
+                            assertEquals(listOf(title), config[SemanticsProperties.ContentDescription])
+                        }
+                    }
+                    frame("59-section-lens-boundary")
+                }
                 samples.add(listOf(i, point.x, pill.center.x, pill.width, pill.height).joinToString(","))
+                lensSamples.add(listOf(i, pill.left, pill.top, pill.right, pill.bottom, top.bottom,
+                    slots.getValue("library").center.x, slots.getValue("reading").center.x).joinToString(","))
                 frame("55-scrub-0$i")
             }
         } finally { rule.onRoot().performTouchInput { up() } }
@@ -596,8 +622,10 @@ class SafariUiTest {
         rule.onNodeWithTag("content_history").assertIsDisplayed()
         rule.onNodeWithTag("library_sheet").assertDoesNotExist()
         assertEquals(end.x, bounds("section_highlight").center.x, 2f)
+        assertEquals("released lens returns to its resting height", resting.height, bounds("section_highlight").height, 2f)
         frame("55-scrub-07")
         if (captureMotion) File(reports, "section-scrub.csv").writeText(samples.joinToString("\n"))
+        if (captureMotion) File(reports, "section-lens.csv").writeText(lensSamples.joinToString("\n"))
         // Reverse a committed selection, then try touch cancel, leaving the track, multitouch and Back.
         rule.onRoot().performTouchInput { down(end); moveTo(origin, 135L); up() }
         onHome()
@@ -2461,10 +2489,23 @@ class SafariUiTest {
             if (captureMotion && ValueAnimator.areAnimatorsEnabled()) {
                 val home = bounds("start_home").center
                 val history = bounds("history").center
+                val track = bounds("start_sections")
+                val books = bounds("library").center.x
+                val reading = bounds("reading").center.x
                 rule.onRoot().performTouchInput { down(home) }
                 try {
+                    val pressed = bounds("section_highlight")
+                    assertTrue("reference lens lower edge must float beyond the track",
+                        pressed.bottom >= track.bottom + 1.5f * density)
+                    frame("69-reference-section-pressed")
                     rule.onRoot().performTouchInput { moveTo((home + history) / 2f, 95L) }
                     rule.onNodeWithTag("start_home").assertIsSelected()
+                    val crossing = bounds("section_highlight")
+                    val nearBooks = if (books < reading) crossing.left else crossing.right
+                    val nearReading = if (books < reading) crossing.right else crossing.left
+                    assertTrue("reference frame must split the book glyph", kotlin.math.abs(nearBooks - books) < 9f * density)
+                    assertTrue("reference frame must split the reading glyph", kotlin.math.abs(nearReading - reading) < 12f * density)
+                    assertEquals(track, bounds("start_sections"))
                     frame("69-reference-section-drag")
                     rule.onRoot().performTouchInput { moveTo(history, 95L) }
                     rule.onNodeWithTag("start_home").assertIsSelected()

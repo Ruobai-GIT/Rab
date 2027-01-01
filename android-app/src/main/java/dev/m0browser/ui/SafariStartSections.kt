@@ -1,15 +1,14 @@
 package dev.m0browser.ui
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -20,13 +19,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.mapSaver
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.m0browser.browser.core.TabInfoDto
@@ -115,31 +124,45 @@ internal class SectionSlide(initial: StartSection) {
 internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modifier: Modifier, onSelect: (StartSection) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-    val glassLift = animateFloatAsState(if (scrub.held) 1f else 0f,
-        tween(if (scrub.held) 85 else 125, easing = SafariMotion.settle), label = "section lens")
-    Box(modifier.rabGlass(CircleShape, 2.dp).background(colors.onSurface.copy(.045f))
-        .selectableGroup().testTag("start_sections").scrubSections(scrub, section, onSelect)) {
-        SegmentHighlight(section.ordinal, StartSection.entries.size, colors.background, 4.dp, scrub)
+    val lens = rememberSectionLens(section.ordinal, StartSection.entries.size, 4.dp, scrub)
+    val painters = StartSection.entries.map { rememberVectorPainter(it.icon) }
+    val tint = ColorFilter.tint(colors.onSurface)
+    Box(modifier.selectableGroup().testTag("start_sections").scrubSections(scrub, section, onSelect)) {
+        // Clip the fixed track on its own layer. The lifted glass and its shadow
+        // may cross the track edge while every selectable remains in the same place.
+        Box(Modifier.matchParentSize().rabGlass(CircleShape, 2.dp).background(colors.onSurface.copy(.045f)))
+        SegmentHighlight(section.ordinal, StartSection.entries.size, colors.background, 4.dp, scrub, lens)
+        Canvas(Modifier.matchParentSize().clearAndSetSemantics { }) {
+            val bounds = lens.bounds(size, this)
+            val path = Path().apply { addRoundRect(lens.outline(size, this@Canvas)) }
+            fun DrawScope.glyphs(insideLens: Boolean) {
+                val slot = size.width / StartSection.entries.size
+                StartSection.entries.forEachIndexed { index, item ->
+                    val physical = if (direction > 0f) index else StartSection.entries.lastIndex - index
+                    val edge = (if (item == StartSection.Reading) 26.dp else 20.dp).toPx()
+                    val alpha = if (item == section) 1f else .9f + if (insideLens) .1f * lens.strength else 0f
+                    translate((physical + .5f) * slot - edge / 2f, (size.height - edge) / 2f) {
+                        with(painters[index]) { draw(Size(edge, edge), alpha = alpha, colorFilter = tint) }
+                    }
+                }
+            }
+            // Mutually exclusive clips preserve the original glyph outside the glass.
+            // Only the covered fragment is magnified and displaced by the moving lens.
+            clipPath(path, ClipOp.Difference) { glyphs(insideLens = false) }
+            clipPath(path) {
+                withTransform({
+                    translate(left = lens.refraction(this@Canvas))
+                    scale(1f + .16f * lens.strength, 1f + .09f * lens.strength, pivot = bounds.center)
+                }) { glyphs(insideLens = true) }
+            }
+        }
         Row(Modifier.fillMaxWidth()) {
             StartSection.entries.forEach { item ->
                 val source = remember { MutableInteractionSource() }
                 val active = item == section
                 Box(Modifier.weight(1f).height(48.dp).testTag(item.tag)
-                    .selectable(active, source, indication = null, role = Role.Tab, onClick = { onSelect(item) }),
-                    contentAlignment = Alignment.Center) {
-                    Icon(item.icon, item.title, Modifier.size(if (item == StartSection.Reading) 26.dp else 20.dp)
-                        .pressFeedback(source, .88f).graphicsLayer {
-                            val lens = scrub.position ?: (scrub.pressedIndex ?: section.ordinal).toFloat()
-                            val distance = item.ordinal - lens
-                            val coverage = (1f - abs(distance) / .95f).coerceAtLeast(0f) * glassLift.value
-                            // The highlight changes the glyph only as it passes
-                            // over it. The button and its hit target stay put.
-                            alpha = .90f + .10f * maxOf(coverage, if (active) 1f else 0f)
-                            scaleX = 1f + .24f * coverage
-                            scaleY = 1f + .075f * coverage
-                            translationX = 4.dp.toPx() * distance * coverage * direction
-                        }, colors.onSurface)
-                }
+                    .selectable(active, source, indication = null, role = Role.Tab, onClick = { onSelect(item) })
+                    .semantics { contentDescription = item.title })
             }
         }
     }
