@@ -34,7 +34,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -341,8 +343,51 @@ internal class OverviewSession(privateMode: Boolean, viewport: State<Rect>, val 
         val bounds = tiles[tabId] ?: return null
         val page = pageBounds
         if (page.isEmpty || bounds.intersect(gridBounds).isEmpty) return null
-        return bounds.takeIf { it.height <= page.height * it.width / page.width }
+        // aspectRatio measures in whole physical pixels. A one-pixel rounding surplus
+        // must not switch a matching portrait card to the unrelated dissolve path.
+        return bounds.takeIf { it.height <= page.height * it.width / page.width + 1f }
     }
+}
+
+private object PageFlightSemantics {
+    val TabId = SemanticsPropertyKey<String>("PageFlightTabId")
+    val VisibleBounds = SemanticsPropertyKey<Rect>("PageFlightVisibleBounds")
+    val TileBounds = SemanticsPropertyKey<Rect>("PageFlightTileBounds")
+}
+
+private data class TilePageFlight(
+    val scale: Float,
+    val translation: Offset,
+    val clip: Rect,
+    val visibleBounds: Rect,
+)
+
+/** The drawn clip and the diagnostic bounds share one calculation. A transformed
+ * layout rectangle alone includes pixels PageClip has removed from a scrolled tile. */
+private fun OverviewSession.tilePageFlight(tabId: String?, progress: Float): TilePageFlight? {
+    val tile = destination(tabId) ?: return null
+    val body = pageBounds
+    val t = progress.coerceIn(0f, 1f)
+    val free = motion.pinchFloat.floatValue
+    val floatProgress = SafariMotion.smooth(t / SafariMotion.pageFloatEnd)
+    val dock = SafariMotion.smooth((t - SafariMotion.pageFloatEnd) / (1f - SafariMotion.pageFloatEnd))
+    val tileProgress = dock * (1f - free)
+    val endScale = tile.width / body.width
+    val centerScale = (endScale * 1.14f).coerceAtMost(.64f).coerceAtLeast(endScale)
+    val stagedScale = if (t <= SafariMotion.pageFloatEnd) 1f + (centerScale - 1f) * floatProgress
+        else centerScale + (endScale - centerScale) * tileProgress
+    val held = 1f + (endScale * .85f - 1f) * SafariMotion.smooth(t / .84f)
+    val scale = stagedScale + (held - stagedScale) * free
+    val follow = motion.pan + motion.pinchAnchor * ((1f - scale) * free)
+    val centered = Offset(body.width * (1f - scale) * .5f, body.height * (1f - scale) * .5f)
+    val translation = centered + (tile.topLeft - body.topLeft - centered) * tileProgress + follow
+    val visible = tile.intersect(gridBounds)
+    val top = ((visible.top - tile.top) * tileProgress / scale).coerceAtMost(body.height)
+    val bottom = (body.height + (visible.bottom - tile.top - body.height) * tileProgress) / scale
+    val clip = Rect(0f, top, body.width, bottom.coerceIn(top, body.height))
+    val origin = body.topLeft + translation
+    return TilePageFlight(scale, translation, clip,
+        Rect(origin + clip.topLeft * scale, clip.size * scale))
 }
 
 private class PageClip(val bounds: Rect, val radius: Float) : Shape {
@@ -357,8 +402,12 @@ internal fun Modifier.pageToTile(
     tabId: String?,
     progress: State<Float>,
     wallpaper: Boolean = false,
-    placeholder: Boolean = false,
-): Modifier = graphicsLayer {
+): Modifier = then(if (wallpaper) Modifier else Modifier.semantics {
+    this[PageFlightSemantics.TabId] = tabId.orEmpty()
+    this[PageFlightSemantics.VisibleBounds] = if (progress.value >= 1f) Rect.Zero
+        else session.tilePageFlight(tabId, progress.value)?.visibleBounds ?: Rect.Zero
+    this[PageFlightSemantics.TileBounds] = tabId?.let { session.tiles[it] } ?: Rect.Zero
+}).graphicsLayer {
     val t = progress.value.coerceIn(0f, 1f)
     // A parked page should not observe the positions of scrolling tiles.
     if (t == 1f) {
@@ -405,26 +454,18 @@ internal fun Modifier.pageToTile(
         shadowElevation = 12.dp.toPx() * floatProgress * (1f - tileProgress)
     } else {
         val body = session.pageBounds
-        val visible = tile.intersect(session.gridBounds)
-        val endScale = tile.width / body.width
-        val centerScale = (endScale * 1.14f).coerceAtMost(.64f).coerceAtLeast(endScale)
-        val stagedScale = if (t <= floatEnd) 1f + (centerScale - 1f) * floatProgress
-            else centerScale + (endScale - centerScale) * tileProgress
-        val scale = scaleBetween(stagedScale, endScale)
-        val follow = session.motion.pan + session.motion.pinchAnchor * ((1f - scale) * free)
-        val centeredX = body.width * (1f - scale) * .5f
-        val centeredY = body.height * (1f - scale) * .5f
-        val tileX = tile.left - body.left
-        val tileY = tile.top - body.top
+        val flight = requireNotNull(session.tilePageFlight(tabId, t))
+        val scale = flight.scale
+        alpha = 1f
         transformOrigin = TransformOrigin(0f, 0f)
         scaleX = scale
         scaleY = scale
-        translationX = centeredX + (tileX - centeredX) * tileProgress + follow.x
-        translationY = centeredY + (tileY - centeredY) * tileProgress + follow.y
+        translationX = flight.translation.x
+        translationY = flight.translation.y
         // Keep the document anchored to its full preview. Reveal only the visible slice of a
         // scrolled card so that the page never pops over the grid's header or bottom controls.
-        val top = ((visible.top - tile.top) * tileProgress / scale).coerceAtMost(size.height)
-        val bottom = (body.height + (visible.bottom - tile.top - body.height) * tileProgress) / scale
+        val top = flight.clip.top
+        val bottom = flight.clip.bottom
         val trim = SafariMotion.hideControls(t)
         val bounds = if (wallpaper) {
             translationX += body.left * (1f - scale)
@@ -437,8 +478,7 @@ internal fun Modifier.pageToTile(
         clip = true
         shape = PageClip(bounds, radius / scale)
         if (!wallpaper) shadowElevation = 12.dp.toPx() * floatProgress * (1f - tileProgress)
-        // A translucent live document over the stationary preview produces duplicate text.
-        // Only placeholders (whose cards are icons) dissolve. Web pages stay opaque to contact.
-        if (placeholder) alpha = maxOf(free, SafariMotion.smooth((1f - t) / .16f))
+        // Both live pages and start-page miniatures keep one opaque face to contact.
+        // The matching card reveals its contents only after this page is parked.
     }
 }

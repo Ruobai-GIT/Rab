@@ -134,6 +134,22 @@ class SafariUiTest {
         val contentAlpha: Float,
     )
 
+    private data class PageFlightFrame(val visible: Rect, val tile: Rect)
+
+    private fun pageFlightFrame(id: String = tabId): PageFlightFrame {
+        val nodes = rule.onAllNodes(SemanticsMatcher("all page-flight diagnostics") { true }, true)
+            .fetchSemanticsNodes()
+        return rule.runOnIdle {
+            val matches = nodes.filter { node ->
+                node.config.firstOrNull { it.key.name == "PageFlightTabId" }?.value == id
+            }
+            assertEquals("exactly one flying layer for $id", 1, matches.size)
+            val config = matches.single().config
+            fun bounds(name: String) = requireNotNull(config.firstOrNull { it.key.name == name }?.value as? Rect)
+            PageFlightFrame(bounds("PageFlightVisibleBounds"), bounds("PageFlightTileBounds"))
+        }
+    }
+
     private data class OverviewChromeFrame(
         val browse: OverviewChromeLayer,
         val grid: OverviewChromeLayer?,
@@ -819,11 +835,16 @@ class SafariUiTest {
         rule.onNodeWithTag("tab_overview").assertDoesNotExist()
         val animated = ValueAnimator.areAnimatorsEnabled()
         var heldBeforeRelease = Rect.Zero
+        var heldVisible = Rect.Zero
         val landingFrames = mutableListOf<Rect>()
-        val landingCsv = if (captureMotion) StringBuilder("stage,index,progress,left,top,width,height\n") else null
-        fun recordLanding(stage: String, index: Int, progress: Float, bounds: Rect) {
+        val visibleLandingFrames = mutableListOf<Rect>()
+        val landingCsv = if (captureMotion) StringBuilder("stage,index,progress,left,top,width,height,visible_left,visible_top,visible_width,visible_height,tile_left,tile_top,tile_width,tile_height\n") else null
+        fun recordLanding(stage: String, index: Int, progress: Float, bounds: Rect, flight: PageFlightFrame) {
             val csv = landingCsv ?: return
-            csv.appendLine(listOf(stage, index, progress, bounds.left, bounds.top, bounds.width, bounds.height).joinToString(","))
+            val visible = if (progress < 1f) flight.visible else bounds
+            csv.appendLine(listOf(stage, index, progress, bounds.left, bounds.top, bounds.width, bounds.height,
+                visible.left, visible.top, visible.width, visible.height,
+                flight.tile.left, flight.tile.top, flight.tile.width, flight.tile.height).joinToString(","))
             File(reports, "motion-pinch-landing.csv").writeText(csv.toString())
         }
         fun parkedPreview() = rule.onNodeWithTag("preview_" + tabId, useUnmergedTree = true)
@@ -851,35 +872,52 @@ class SafariUiTest {
             }
         } finally {
             heldBeforeRelease = document()
-            if (captureMotion) recordLanding("held", 0, overviewChromeFrame().browse.progress, heldBeforeRelease)
+            val heldFlight = pageFlightFrame()
+            heldVisible = heldFlight.visible
+            assertFalse("portrait card must remain a geometric destination", heldFlight.tile.isEmpty || heldVisible.isEmpty)
+            if (captureMotion) recordLanding("held", 0, overviewChromeFrame().browse.progress, heldBeforeRelease, heldFlight)
             sampleRelease("61-pinch-land", frames = 1..28, onRelease = {
                 val released = if (animated) document() else null
+                val releasedFlight = pageFlightFrame()
                 if (captureMotion) {
                     val progress = overviewChromeFrame().browse.progress
                     recordLanding("zero-time-release", 0, progress,
-                        if (progress < 1f) released ?: document() else parkedPreview())
+                        if (progress < 1f) released ?: document() else parkedPreview(), releasedFlight)
                 }
                 if (animated) {
                     val bounds = requireNotNull(released)
                     assertEquals("release must keep the held width", heldBeforeRelease.width, bounds.width, 2f)
+                    assertEquals("release must keep the held height", heldBeforeRelease.height, bounds.height, 2f)
                     assertEquals("release must keep the held x", heldBeforeRelease.center.x, bounds.center.x, 2f)
                     assertEquals("release must keep the held y", heldBeforeRelease.center.y, bounds.center.y, 2f)
+                    assertEquals("release must keep the visible top", heldVisible.top, releasedFlight.visible.top, 2f)
+                    assertEquals("release must keep the visible bottom", heldVisible.bottom, releasedFlight.visible.bottom, 2f)
+                    assertEquals("release must keep the visible left", heldVisible.left, releasedFlight.visible.left, 2f)
+                    assertEquals("release must keep the visible right", heldVisible.right, releasedFlight.visible.right, 2f)
                 }
             }, onFrame = { index ->
                 if (animated || captureMotion) {
                     val progress = overviewChromeFrame().browse.progress
                     val flying = if (progress < 1f) document() else null
-                    if (animated && flying != null) landingFrames += flying
+                    val flight = pageFlightFrame()
+                    if (animated && flying != null) {
+                        assertFalse("portrait destination disappeared during release at $progress", flight.visible.isEmpty)
+                        landingFrames += flying
+                        visibleLandingFrames += flight.visible
+                    }
                     // At rest the live document is hidden and its transform is reset.
                     // Record the visible card after that handoff, not the hidden viewport.
-                    if (captureMotion) recordLanding("release-frame", index, progress, flying ?: parkedPreview())
+                    if (captureMotion) recordLanding("release-frame", index, progress, flying ?: parkedPreview(), flight)
                 }
             })
         }
         rule.onNodeWithTag("tab_overview").assertIsDisplayed()
         val tile = rule.onNodeWithTag("preview_" + tabId, useUnmergedTree = true).assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        recordLanding("final-card", 29, 1f, tile)
+        val finalFlight = pageFlightFrame()
+        recordLanding("final-card", 29, 1f, tile, finalFlight)
+        assertEquals("portrait preview must preserve the document height at its final width",
+            finalFlight.tile.width * initialDocument.height / initialDocument.width, finalFlight.tile.height, 1f)
         assertTrue("held preview must be smaller than its final card: $heldBeforeRelease -> $tile",
             heldBeforeRelease.width / tile.width in 0.80f..0.90f)
         if (animated) {
@@ -890,6 +928,13 @@ class SafariUiTest {
             assertEquals("live page must reach the card width before handoff", tile.width, landed.width, 2f)
             assertEquals("live page must reach the card x before handoff", tile.center.x, landed.center.x, 2f)
             assertEquals("live page must reach the card top before handoff", tile.top, landed.top, 2f)
+            val visible = visibleLandingFrames.last()
+            assertEquals("visible page must reach the card left before handoff", tile.left, visible.left, 2f)
+            assertEquals("visible page must reach the card right before handoff", tile.right, visible.right, 2f)
+            assertEquals("visible page must reach the card top before handoff", tile.top, visible.top, 2f)
+            assertEquals("visible page must reach the card bottom before handoff", tile.bottom, visible.bottom, 2f)
+            assertEquals("visible page must reach the card height before handoff", tile.height, visible.height, 2f)
+            assertEquals("visible page must reach the card center y before handoff", tile.center.y, visible.center.y, 2f)
         }
         frame("38-pinch-11")
         val point = tile.center
@@ -1291,6 +1336,13 @@ class SafariUiTest {
                     config[SemanticsActions.OnClick].action?.invoke() == true)
             }
             rule.mainClock.advanceTimeBy(64)
+            if (ValueAnimator.areAnimatorsEnabled()) {
+                val flight = pageFlightFrame()
+                assertTrue("flight must use the full scrolled tile as its destination", flight.tile.top < top)
+                assertFalse("scrolled tile must retain its visible geometric flight", flight.visible.isEmpty)
+                assertTrue("visible page clip must stay below the header sample",
+                    flight.visible.top > top - full.height * .12f)
+            }
             if (ValueAnimator.areAnimatorsEnabled()) frame("11-partial-open") { bitmap ->
                 val x = slice.center.x.toInt()
                 fun pageAt(y: Float): Boolean {
@@ -2523,6 +2575,21 @@ class SafariUiTest {
                 val window = rule.onRoot().fetchSemanticsNode().boundsInRoot
                 val unit = window.width / 100f
                 val focal = window.center + Offset(9 * unit, -9 * unit)
+                val referencePage = bounds("document_viewport")
+                var referenceHeld = Rect.Zero
+                val referenceLanding = mutableListOf<Rect>()
+                val referenceCsv = StringBuilder("stage,index,progress,visible_left,visible_top,visible_width,visible_height,tile_left,tile_top,tile_width,tile_height\n")
+                fun referenceSample(stage: String, index: Int): Rect {
+                    val progress = overviewChromeFrame().browse.progress
+                    val flight = pageFlightFrame()
+                    val visible = if (progress < 1f) flight.visible else bounds("tab_preview_bounds_" + tabId)
+                    assertFalse("reference pinch must keep a visible destination at $stage/$index", visible.isEmpty)
+                    referenceCsv.appendLine(listOf(stage, index, progress, visible.left, visible.top, visible.width, visible.height,
+                        flight.tile.left, flight.tile.top, flight.tile.width, flight.tile.height).joinToString(","))
+                    File(reports, "motion-reference-pinch-landing.csv").writeText(referenceCsv.toString())
+                    if (stage == "release-frame" && progress < 1f) referenceLanding += visible
+                    return visible
+                }
                 frame("70-reference-pinch-start")
                 touchPair(focal, 33 * unit, start = true)
                 try {
@@ -2530,8 +2597,28 @@ class SafariUiTest {
                     frame("70-reference-pinch-early")
                     touchPair(focal + Offset(5 * unit, -3 * unit), 12 * unit, duration = 160L)
                     frame("70-reference-pinch-held")
-                } finally { sampleRelease("70-reference-pinch-dock") }
+                    referenceHeld = referenceSample("held", 0)
+                } finally {
+                    sampleRelease("70-reference-pinch-dock", frames = 1..28, onRelease = {
+                        val released = referenceSample("zero-time-release", 0)
+                        assertEquals("reference release left", referenceHeld.left, released.left, 2f)
+                        assertEquals("reference release top", referenceHeld.top, released.top, 2f)
+                        assertEquals("reference release right", referenceHeld.right, released.right, 2f)
+                        assertEquals("reference release bottom", referenceHeld.bottom, released.bottom, 2f)
+                    }, onFrame = { referenceSample("release-frame", it) })
+                }
                 rule.onNodeWithTag("tab_overview").assertIsDisplayed()
+                val referenceCard = referenceSample("final-card", 29)
+                val referenceTile = pageFlightFrame().tile
+                assertEquals("reference start-page preview keeps its page height",
+                    referenceTile.width * referencePage.height / referencePage.width, referenceTile.height, 1f)
+                assertTrue("reference held page is smaller than the final card", referenceHeld.width / referenceCard.width in .80f..0.90f)
+                assertTrue("reference release grows into the card", referenceLanding.any { it.width > referenceHeld.width * 1.08f })
+                val referenceLast = referenceLanding.last()
+                assertEquals("reference landing left", referenceCard.left, referenceLast.left, 2f)
+                assertEquals("reference landing top", referenceCard.top, referenceLast.top, 2f)
+                assertEquals("reference landing right", referenceCard.right, referenceLast.right, 2f)
+                assertEquals("reference landing bottom", referenceCard.bottom, referenceLast.bottom, 2f)
                 frame("70-reference-pinch-grid")
                 click("tabs_done")
                 assertEquals(resting, bounds("address_capsule"))

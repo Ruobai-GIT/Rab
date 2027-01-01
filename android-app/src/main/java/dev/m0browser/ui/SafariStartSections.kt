@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.ColorFilter
@@ -133,7 +134,6 @@ internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modi
         Box(Modifier.matchParentSize().rabGlass(CircleShape, 2.dp).background(colors.onSurface.copy(.045f)))
         SegmentHighlight(section.ordinal, StartSection.entries.size, colors.background, 4.dp, scrub, lens)
         Canvas(Modifier.matchParentSize().clearAndSetSemantics { }) {
-            val bounds = lens.bounds(size, this)
             val path = Path().apply { addRoundRect(lens.outline(size, this@Canvas)) }
             fun DrawScope.glyphs(insideLens: Boolean) {
                 val slot = size.width / StartSection.entries.size
@@ -142,19 +142,24 @@ internal fun StartSectionPicker(section: StartSection, scrub: SectionScrub, modi
                     val edge = (if (item == StartSection.Reading) 26.dp else 20.dp).toPx()
                     val alpha = if (item == section) 1f else .9f + if (insideLens) .1f * lens.strength else 0f
                     translate((physical + .5f) * slot - edge / 2f, (size.height - edge) / 2f) {
-                        with(painters[index]) { draw(Size(edge, edge), alpha = alpha, colorFilter = tint) }
+                        withTransform({
+                            if (insideLens) {
+                                translate(left = lens.refraction(this@Canvas))
+                                // Magnify the covered glyph around its own center. A
+                                // lens-centered scale also drags boundary glyphs sideways.
+                                scale(1f + .16f * lens.strength, 1f + .09f * lens.strength,
+                                    pivot = Offset(edge / 2f, edge / 2f))
+                            }
+                        }) {
+                            with(painters[index]) { draw(Size(edge, edge), alpha = alpha, colorFilter = tint) }
+                        }
                     }
                 }
             }
             // Mutually exclusive clips preserve the original glyph outside the glass.
             // Only the covered fragment is magnified and displaced by the moving lens.
             clipPath(path, ClipOp.Difference) { glyphs(insideLens = false) }
-            clipPath(path) {
-                withTransform({
-                    translate(left = lens.refraction(this@Canvas))
-                    scale(1f + .16f * lens.strength, 1f + .09f * lens.strength, pivot = bounds.center)
-                }) { glyphs(insideLens = true) }
-            }
+            clipPath(path) { glyphs(insideLens = true) }
         }
         Row(Modifier.fillMaxWidth()) {
             StartSection.entries.forEach { item ->

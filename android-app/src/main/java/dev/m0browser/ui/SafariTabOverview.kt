@@ -204,8 +204,11 @@ internal fun SafariTabOverview(
                 } else key(privateGroup) {
                     val selected = tabs.indexOfFirst { it.isSelected }.coerceAtLeast(0)
                     val columns = if (maxWidth >= 700.dp) 4 else if (maxWidth >= 545.dp) 3 else 2
-                    // A portrait-shaped tile can be taller than an entire landscape grid.
-                    val cardRatio = if (maxWidth > maxHeight * 1.5f) 1.22f else .77f
+                    // Match the page inside a portrait card; its title takes additional
+                    // height. Short landscape windows retain the compact dissolve layout.
+                    val page = session.pageBounds
+                    val previewRatio = if (maxWidth > maxHeight * 1.5f) null
+                        else if (page.isEmpty) .5f else page.width / page.height
                     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = selected - selected % columns)
                     val cards = reorder.preview(tabs)
                     // Freeze the source grid on a plus-button exit, even when adding to an empty group.
@@ -221,7 +224,7 @@ internal fun SafariTabOverview(
                             val placement = if (lifted != null) Modifier.liftedTab(lifted)
                                 else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null,
                                     placementSpec = spring(dampingRatio = .91f, stiffness = 410f))
-                            TabCard(tab, model, prefs, sections, photo, favorites, session, scope, progress, cardRatio, reorder,
+                            TabCard(tab, model, prefs, sections, photo, favorites, session, scope, progress, previewRatio, reorder,
                                 placement.semantics {
                                     if (canAct()) {
                                         onLongClick("标签页选项") { reorder.menuId = tab.tabId; true }
@@ -307,7 +310,7 @@ private class CardSwipe {
 private fun TabCard(
     tab: TabInfoDto, model: BrowserViewModel, prefs: StartPreferences, sections: StartSections,
     photo: ImageBitmap?, favorites: List<Site>,
-    session: OverviewSession, scope: CoroutineScope, progress: State<Float>, cardRatio: Float, reorder: TabReorder,
+    session: OverviewSession, scope: CoroutineScope, progress: State<Float>, previewRatio: Float?, reorder: TabReorder,
     modifier: Modifier,
     onSelect: () -> Unit, onNew: () -> Unit,
 ) {
@@ -367,7 +370,7 @@ private fun TabCard(
             }
         }.clickable(interactionSource = press, indication = null, enabled = enabled, onClick = onSelect, role = Role.Button)
         .testTag("tab_card_" + tab.tabId)) {
-        Column(Modifier.fillMaxWidth().aspectRatio(cardRatio).graphicsLayer {
+        Column(Modifier.fillMaxWidth().then(if (previewRatio == null) Modifier.aspectRatio(1.22f) else Modifier).graphicsLayer {
             val amount = (abs(swipe.x) / swipe.width).coerceIn(0f, 1f)
             val scale = 1f - .045f * amount - .10f * swipe.removed
             scaleX = scale
@@ -391,11 +394,19 @@ private fun TabCard(
                     overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = colors.onSurface, fontWeight = FontWeight.Medium)
                 GlyphButton(SafariIcons.Close, "关闭标签页", Modifier.testTag("close_tab_" + tab.tabId), enabled = enabled, size = 16.dp) { dismiss(0f) }
             }
-            Box(Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
+            Box(Modifier.fillMaxWidth().then(if (previewRatio == null) Modifier.fillMaxSize() else Modifier.aspectRatio(previewRatio))
+                .testTag("tab_preview_bounds_" + tab.tabId).onGloballyPositioned { coordinates ->
                 session.tiles[tab.tabId] = Rect(coordinates.positionInRoot(), coordinates.size.toSize())
             }.clip(RoundedCornerShape(13.dp)).background(colors.surfaceVariant),
                 contentAlignment = Alignment.Center) {
-                CardPreview(tab, model, prefs, photo, favorites, sections[tab])
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    val flying = session.motion.spreadId?.let { it == tab.tabId } ?: tab.isSelected
+                    // Keep a single text face until the flying page reaches the same
+                    // visible rectangle, including start pages drawn as miniatures.
+                    alpha = if (flying && progress.value < 1f && session.destination(tab.tabId) != null) 0f else 1f
+                }) {
+                    CardPreview(tab, model, prefs, photo, favorites, sections[tab])
+                }
             }
         }
         DropdownMenu(expanded = reorder.menuId == tab.tabId, onDismissRequest = { reorder.menuId = null },
@@ -418,8 +429,8 @@ private fun CardPreview(
     val privateMode = tab.mode == 1u
     val url = tab.confirmedUrl
     when {
-        // A cached portrait preview is shorter than a document. Preserve the width of
-        // its text when it leaves the card, then let the live document fill the bottom.
+        // Portrait cards share the viewport ratio. When an unselected preview unfolds,
+        // keep its text width while the live document takes over the full page.
         preview != null -> Image(preview.asImageBitmap(), null, Modifier.fillMaxSize()
             .testTag((if (expanding) "expanding_" else "preview_") + tab.tabId),
             contentScale = if (expanding) ContentScale.FillWidth else ContentScale.Crop,

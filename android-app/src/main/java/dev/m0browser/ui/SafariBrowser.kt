@@ -255,7 +255,7 @@ private fun BrowserContent(
             Box(Modifier.fillMaxSize().then(surface).menuBackdrop(backdrop).blockWhen(pageBlocked)) {
                 if (start && !privateMode) {
                     val background = if (session == null) Modifier else Modifier
-                        .pageToTile(session, tab?.tabId, progress, wallpaper = true, placeholder = true)
+                        .pageToTile(session, tab?.tabId, progress, wallpaper = true)
                     StartBackground(prefs.wallpaper, wallpaper, Modifier.fillMaxSize().then(hiddenPage).then(background))
                 }
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(
@@ -272,7 +272,7 @@ private fun BrowserContent(
                             footerRaised = it
                         }) {
                             val flight = if (session == null) Modifier else Modifier
-                                .pageToTile(session, tab?.tabId, progress, placeholder = start || restore)
+                                .pageToTile(session, tab?.tabId, progress)
                             Box(Modifier.fillMaxSize().then(hiddenPage).then(flight).arrivingTab(tab?.tabId, active)
                                 .then(if (start && !privateMode) Modifier else Modifier.background(colors.background)),
                                 contentAlignment = Alignment.Center) {
