@@ -56,19 +56,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.m0browser.BrowserUiState
 import dev.m0browser.BrowserViewModel
-import kotlin.math.abs
 
 internal data class Site(val title: String, val url: String)
 
@@ -95,7 +92,6 @@ internal fun SafariStartPage(state: BrowserUiState, model: BrowserViewModel, pre
     val slide = remember { SectionSlide(section) }
     LaunchedEffect(section) { slide.moveTo(section) }
     val moving = slide.from != slide.to || slide.to != section
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
     BoxWithConstraints(Modifier.fillMaxSize().testTag("start_page"), contentAlignment = Alignment.TopCenter) {
         val columns = if (maxWidth < 295.dp) 3 else 4
         val margin = (maxWidth * .043f).coerceIn(12.dp, 22.dp)
@@ -104,13 +100,10 @@ internal fun SafariStartPage(state: BrowserUiState, model: BrowserViewModel, pre
         Box(Modifier.fillMaxSize().clipToBounds().blockWhen(moving)) {
             for (target in listOf(slide.from, slide.to).distinct()) key(target) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    val offset = slide.offset(target)
-                    val distance = abs(offset).coerceIn(0f, 1f)
-                    translationX = offset * size.width * direction
-                    scaleX = 1f - distance * .035f
-                    scaleY = scaleX
-                    alpha = 1f - distance * .28f
-                }, contentAlignment = Alignment.TopCenter) {
+                    // Keep section content anchored. Only the selector capsule travels;
+                    // the old and new lists exchange opacity at the same coordinates.
+                    alpha = if (target == slide.from) 1f - slide.progress else slide.progress
+                }.testTag("section_page_${target.tag}"), contentAlignment = Alignment.TopCenter) {
                     val scroll = scrolls[target.ordinal]
                     if (target == StartSection.Home) {
                         HomeContent(state, model, prefs, width, scroll, columns, tileSize, edit, { editingFavorite = true })

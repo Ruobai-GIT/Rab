@@ -125,6 +125,7 @@ internal fun Modifier.overviewPinch(
                                 base = if (displayed <= .84f) displayed else
                                     .84f + .16f * (displayed - .84f) / (1f - displayed).coerceAtLeast(.0001f)
                                 initialPan = if (current == rest) Offset.Zero else motion.pan
+                                if (opening && original?.mode == 0u) model.capturePreviewForMotion()
                                 tracking = true
                                 owned = true
                                 motion.begin(card)

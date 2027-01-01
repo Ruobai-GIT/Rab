@@ -292,6 +292,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         previews.capture(tab, instance.webView)
     }
 
+    internal fun capturePreviewForMotion() = capturePreview()
+
     private val hostListener = object : BrowserHost.Listener {
         override fun onPasswordOffered(offer: RabPasswordOffer) {
             val state = uiState.value

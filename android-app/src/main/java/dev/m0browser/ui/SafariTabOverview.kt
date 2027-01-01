@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
@@ -96,6 +97,9 @@ internal fun SafariTabOverview(
     val canAct = { state.showTabsPanel && session.closingId == null && !session.motion.dragging && reorder.held == null }
     val tabs = state.tabs.filter { it.mode == if (privateGroup) 1u else 0u }
         .filterNot { session.adding && it.isSelected }
+    val backdropId = session.motion.spreadId ?: tabs.firstOrNull { it.isSelected }?.tabId
+    val backdropPreview = if (privateGroup) null else
+        tabs.firstOrNull { it.tabId == backdropId }?.let(model.previews::get)
     var confirmClose by remember { mutableStateOf(false) }
     val previewChanged by rememberUpdatedState(onPrivatePreview)
     if (privateGroup) DisposableEffect(Unit) {
@@ -139,7 +143,18 @@ internal fun SafariTabOverview(
     SafariTheme(privateGroup) {
         val colors = MaterialTheme.colorScheme
         val overviewAlpha = SafariMotion.showOverview(progress.value)
-        Column(Modifier.fillMaxSize().background(colors.background.copy(alpha = overviewAlpha)).testTag("tab_overview")
+        val backdropAlpha = (1f - overviewAlpha) * SafariMotion.smooth(progress.value / .36f)
+        if (backdropPreview != null && backdropAlpha > 0f) {
+            Image(backdropPreview.asImageBitmap(), null,
+                Modifier.fillMaxSize().graphicsLayer {
+                    alpha = backdropAlpha
+                    scaleX = 1.06f
+                    scaleY = 1.06f
+                }.blur(24.dp), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .20f * backdropAlpha)))
+        }
+        Column(Modifier.fillMaxSize().blur(12.dp * (1f - overviewAlpha))
+            .background(colors.background.copy(alpha = overviewAlpha)).testTag("tab_overview")
             .then(if (state.showTabsPanel && settled) Modifier else Modifier.clearAndSetSemantics { })
             .safeDrawingPadding(),
             horizontalAlignment = Alignment.CenterHorizontally) {

@@ -88,24 +88,20 @@ internal class SectionSlide(initial: StartSection) {
         private set
     var to by mutableStateOf(initial)
         private set
-    private var progress by mutableFloatStateOf(0f)
-
-    fun offset(page: StartSection): Float {
-        val sign = if (to > from) 1f else -1f
-        return (if (page == from) -progress else 1f - progress) * sign
-    }
+    private var progressValue by mutableFloatStateOf(0f)
+    val progress get() = progressValue
 
     private suspend fun land(end: Float, millis: Int) {
-        val duration = (abs(end - progress) * millis).roundToInt().coerceAtLeast(1)
-        animate(progress, end, animationSpec = tween(duration, easing = SafariMotion.section)) { value, _ ->
-            progress = value
+        val duration = (abs(end - progressValue) * millis).roundToInt().coerceAtLeast(1)
+        animate(progressValue, end, animationSpec = tween(duration, easing = SafariMotion.section)) { value, _ ->
+            progressValue = value
         }
         if (end == 1f) from = to else to = from
-        progress = 0f
+        progressValue = 0f
     }
 
     suspend fun moveTo(section: StartSection) {
-        if (from != to && section != from && section != to) land(if (progress < .5f) 0f else 1f, 150)
+        if (from != to && section != from && section != to) land(if (progressValue < .5f) 0f else 1f, 150)
         if (from == to) {
             if (section == from) return
             to = section

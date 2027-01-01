@@ -52,14 +52,15 @@ internal object SafariMotion {
     const val chromeMs = 220
     const val overviewMs = 320
 
-    // A single handoff point keeps the two bottom bars from appearing on top of each other.
-    private const val handoff = .23f
+    // Chrome leaves early; the grid waits until the page has become a centered card.
+    private const val chromeHandoff = .23f
+    const val pageFloatEnd = .52f
     fun smooth(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
     }
-    fun hideControls(t: Float) = smooth(t / handoff)
-    fun showOverview(t: Float) = smooth((t - handoff) / (1f - handoff))
+    fun hideControls(t: Float) = smooth(t / chromeHandoff)
+    fun showOverview(t: Float) = smooth((t - pageFloatEnd) / (1f - pageFloatEnd))
 }
 
 /** Fade the face and its shadow together. Reserve room inside the compositing layer only,
@@ -355,31 +356,55 @@ internal fun Modifier.pageToTile(
         return@graphicsLayer
     }
     val tile = session.destination(tabId)
-    // Use one transform for the live page, wallpaper and any unselected preview.
-    // The fingers can move the page between the two fixed endpoints, never past them.
+    // The first half holds the page's center while it becomes a floating card. The
+    // second half carries that card to its grid slot. Reversing progress gives the
+    // same centered pause on the way back into the page.
     val lift = 4f * t * (1f - t)
     val follow = session.motion.pan * lift
+    val floatEnd = SafariMotion.pageFloatEnd
+    val floatProgress = SafariMotion.smooth(t / floatEnd)
+    val tileProgress = SafariMotion.smooth((t - floatEnd) / (1f - floatEnd))
     if (tile == null) {
-        scaleX = 1f - .055f * t
-        scaleY = scaleX
-        translationX = follow.x
-        translationY = 36.dp.toPx() * t + follow.y
-        alpha = (1f - t) * (1f - t)
-        clip = true
-        shape = PageClip(Rect(0f, 0f, size.width, size.height), 26.dp.toPx() * t)
-    } else {
         val body = session.pageBounds
-        val visible = tile.intersect(session.gridBounds)
-        val scale = 1f + (tile.width / body.width - 1f) * t
+        val scale = 1f + (.46f - 1f) * floatProgress
+        val centeredX = body.width * (1f - scale) * .5f
+        val centeredY = body.height * (1f - scale) * .5f
         transformOrigin = TransformOrigin(0f, 0f)
         scaleX = scale
         scaleY = scale
-        translationX = (tile.left - body.left) * t + follow.x
-        translationY = (tile.top - body.top) * t + follow.y
+        translationX = centeredX + (if (wallpaper) body.left * (1f - scale) else 0f) + follow.x
+        translationY = centeredY + (if (wallpaper) body.top * (1f - scale) else 0f) +
+            30.dp.toPx() * tileProgress + follow.y
+        alpha = 1f - tileProgress
+        clip = true
+        val bounds = if (wallpaper) {
+            val trim = SafariMotion.hideControls(t)
+            Rect(body.left * trim, body.top * trim,
+                size.width + (body.right - size.width) * trim,
+                size.height - (size.height - body.bottom) * trim)
+        } else Rect(0f, 0f, size.width, size.height)
+        shape = PageClip(bounds, 25.dp.toPx() * floatProgress)
+        shadowElevation = 12.dp.toPx() * floatProgress * (1f - tileProgress)
+    } else {
+        val body = session.pageBounds
+        val visible = tile.intersect(session.gridBounds)
+        val endScale = tile.width / body.width
+        val centerScale = (endScale * 1.14f).coerceAtMost(.64f).coerceAtLeast(endScale)
+        val scale = if (t <= floatEnd) 1f + (centerScale - 1f) * floatProgress
+            else centerScale + (endScale - centerScale) * tileProgress
+        val centeredX = body.width * (1f - scale) * .5f
+        val centeredY = body.height * (1f - scale) * .5f
+        val tileX = tile.left - body.left
+        val tileY = tile.top - body.top
+        transformOrigin = TransformOrigin(0f, 0f)
+        scaleX = scale
+        scaleY = scale
+        translationX = centeredX + (tileX - centeredX) * tileProgress + follow.x
+        translationY = centeredY + (tileY - centeredY) * tileProgress + follow.y
         // Keep the document anchored to its full preview. Reveal only the visible slice of a
         // scrolled card so that the page never pops over the grid's header or bottom controls.
-        val top = ((visible.top - tile.top) * t / scale).coerceAtMost(size.height)
-        val bottom = (body.height + (visible.bottom - tile.top - body.height) * t) / scale
+        val top = ((visible.top - tile.top) * tileProgress / scale).coerceAtMost(size.height)
+        val bottom = (body.height + (visible.bottom - tile.top - body.height) * tileProgress) / scale
         val trim = SafariMotion.hideControls(t)
         val bounds = if (wallpaper) {
             translationX += body.left * (1f - scale)
@@ -387,10 +412,11 @@ internal fun Modifier.pageToTile(
             Rect(body.left * trim, body.top * trim + top, size.width + (body.right - size.width) * trim,
                 body.top + bottom + (size.height - body.bottom) * (1f - trim))
         } else Rect(0f, top, size.width, bottom.coerceIn(top, size.height))
-        val radius = 13.dp.toPx() * (1f - (1f - t) * (1f - t) * (1f - t)) + 9.dp.toPx() * lift
+        val centerRadius = 25.dp.toPx()
+        val radius = centerRadius + (13.dp.toPx() - centerRadius) * tileProgress
         clip = true
         shape = PageClip(bounds, radius / scale)
-        if (!wallpaper) shadowElevation = 7.dp.toPx() * trim * (1f - t)
+        if (!wallpaper) shadowElevation = 12.dp.toPx() * floatProgress * (1f - tileProgress)
         // A translucent live document over the stationary preview produces duplicate text.
         // Only placeholders (whose cards are icons) dissolve. Web pages stay opaque to contact.
         if (placeholder) alpha = SafariMotion.smooth((1f - t) / .16f)

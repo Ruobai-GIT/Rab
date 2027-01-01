@@ -328,13 +328,17 @@ class SafariUiTest {
     }
 
     // PixelCopy reads one settled window frame at a time. These are animation samples, not FPS.
-    private fun sampleFlight(direction: String, frames: IntRange) {
+    private fun sampleFlight(direction: String, frames: IntRange, onFrame: ((Int) -> Unit)? = null) {
         if (!captureMotion || !ValueAnimator.areAnimatorsEnabled()) {
-            rule.mainClock.advanceTimeBy(frames.count() * 16L)
+            for (index in frames) {
+                rule.mainClock.advanceTimeBy(16L)
+                onFrame?.invoke(index)
+            }
             return
         }
         for (index in frames) {
             rule.mainClock.advanceTimeByFrame()
+            onFrame?.invoke(index)
             frame(direction + "-" + (index * 16).toString().padStart(3, '0'))
         }
     }
@@ -411,6 +415,7 @@ class SafariUiTest {
             assertEquals(tabId, host.currentSnapshot().selectedTabId)
         }
         selected("start_home")
+        val homePageBounds = bounds("section_page_start_home")
         val before = firstFavoriteY()
         val density = rule.activity.resources.displayMetrics.density
         rule.onNodeWithTag("start_content").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 92f * density) }
@@ -421,7 +426,12 @@ class SafariUiTest {
         rule.mainClock.autoAdvance = false
         try {
             rule.onNodeWithTag("library").performSemanticsAction(SemanticsActions.OnClick)
-            sampleFlight("36-section", 1..18)
+            sampleFlight("36-section", 1..18) { index ->
+                if (index == 9 && ValueAnimator.areAnimatorsEnabled()) {
+                    assertEquals(homePageBounds, bounds("section_page_start_home"))
+                    assertEquals(homePageBounds, bounds("section_page_library"))
+                }
+            }
         } finally { rule.mainClock.autoAdvance = true }
         selected("library")
         click("add_bookmark")
@@ -675,6 +685,7 @@ class SafariUiTest {
         // Translating a pair at constant span changes the position, not the zoom.
         fun document() = rule.onNodeWithTag("document_viewport", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
+        val initialDocument = document()
         touchPair(middle, 36 * step, start = true)
         touchPair(middle, 24 * step)
         try {
@@ -733,6 +744,11 @@ class SafariUiTest {
                     rule.onNodeWithTag("tab_overview").assertExists()
                     rule.onNodeWithTag("close_tab_" + tabId).assertDoesNotExist()
                     assertTrue(M0TestSupport.runOnMainSyncReturn { view.isShown })
+                    val floating = document()
+                    assertTrue("pinch midpoint should be a centered floating page: $floating",
+                        floating.width < initialDocument.width * .8f)
+                    assertEquals(initialDocument.center.x, floating.center.x, step)
+                    assertEquals(initialDocument.center.y, floating.center.y, step)
                 }
                 frame("38-pinch-" + i.toString().padStart(2, '0'))
             }
