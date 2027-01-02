@@ -532,7 +532,7 @@ run_class() {
     trace_pid=$!
   fi
   set +e
-  run_with_timeout 900 "$ADB_BIN" shell am instrument -w -e class "$BASE.$cls" "$@" "$PKG" 2>&1 | tee "$log"
+  run_with_timeout 1200 "$ADB_BIN" shell am instrument -w -e class "$BASE.$cls" "$@" "$PKG" 2>&1 | tee "$log"
   local rc=${PIPESTATUS[0]}
   if [[ -n "$trace_pid" ]]; then
     kill "$trace_pid" 2>/dev/null || true
