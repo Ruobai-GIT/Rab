@@ -25,8 +25,11 @@ import androidx.core.content.ContextCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
+import dev.m0browser.browser.AppLinkOffer
 import dev.m0browser.browser.AppLinks
+import dev.m0browser.browser.BrowserHost
 import dev.m0browser.browser.TestPages
+import dev.m0browser.browser.core.BrowserSnapshotDto
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -35,6 +38,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val ACK = "dev.m0browser.test.APP_LINK_RECEIVED"
 private const val CUSTOM = "compassdemo://article/42"
@@ -167,9 +171,68 @@ class AppLinkTest {
     }
 
     @Test fun scriptCannotOpenInstalledAppAndTabSwitchInvalidatesPendingOffer() {
-        M0TestSupport.evalJsBlocking(host, tab, "location.href = '$CUSTOM'")
-        M0TestSupport.waitUntil("script gesture blocked") { host.lastStatusMessage?.contains("拦截") == true }
-        rule.onNodeWithTag("app_link_prompt").assertDoesNotExist()
+        val view = main { requireNotNull(host.getViewInstance(tab)).webView }
+        M0TestSupport.awaitDraw(view)
+        val originalBinding = main { requireNotNull(host.getViewInstance(tab)).binding }
+        val blocked = AtomicBoolean(false)
+        val statuses = CopyOnWriteArrayList<String>()
+        val offers = CopyOnWriteArrayList<AppLinkOffer>()
+        var jsResult: String? = null
+        val listener = object : BrowserHost.Listener {
+            override fun onStateChanged(snapshot: BrowserSnapshotDto, statusMessage: String?) {
+                main {
+                    val instance = host.getViewInstance(tab)
+                    val page = snapshot.tabs.firstOrNull { it.tabId == tab }
+                    statuses.add("status=$statusMessage selected=${snapshot.selectedTabId} " +
+                        "binding=${instance?.binding} url=${instance?.webView?.url} loading=${page?.loading}")
+                    if (snapshot.selectedTabId == tab && instance != null && instance.binding == originalBinding &&
+                        instance.lastTopUrl == SOURCE && instance.webView.url == SOURCE &&
+                        page?.confirmedUrl == SOURCE && statusMessage?.contains("拦截") == true) {
+                        blocked.set(true)
+                    }
+                }
+            }
+
+            override fun onAppLinkRequested(offer: AppLinkOffer): Boolean {
+                if (offer.binding.tabId == tab) offers.add(offer)
+                return false
+            }
+        }
+        fun diagnostics(): String = main {
+            val instance = host.getViewInstance(tab)
+            val snapshot = host.currentSnapshot()
+            val page = snapshot.tabs.firstOrNull { it.tabId == tab }
+            "jsResult=$jsResult blocked=${blocked.get()} statuses=${statuses.toList()} " +
+                "offers=${offers.map { it.link.uri.toString() + "@" + it.binding }} " +
+                "received=${received.toList()} launches=${launches.map { it.dataString }} " +
+                "webURL=${instance?.webView?.url} topURL=${instance?.lastTopUrl} " +
+                "binding=${instance?.binding} originalBinding=$originalBinding " +
+                "selected=${snapshot.selectedTabId} confirmedURL=${page?.confirmedUrl} loading=${page?.loading} " +
+                "shown=${instance?.webView?.isShown} focus=${instance?.webView?.hasWindowFocus()}"
+        }
+        main { host.addListener(listener) }
+        try {
+            jsResult = M0TestSupport.evalJsBlocking(host, tab, "location.href = '$CUSTOM'")
+            M0TestSupport.waitUntil("script gesture blocked") { blocked.get() }
+            rule.waitForIdle()
+            rule.onNodeWithTag("app_link_prompt").assertDoesNotExist()
+            assertTrue("Script created an App offer", offers.isEmpty())
+            assertTrue("Script launched an activity", launches.isEmpty())
+            assertTrue("Script reached the external app", received.isEmpty())
+            main {
+                val instance = requireNotNull(host.getViewInstance(tab))
+                val page = host.currentSnapshot().tabs.single { it.tabId == tab }
+                assertEquals(originalBinding, instance.binding)
+                assertEquals(SOURCE, instance.lastTopUrl)
+                assertEquals(SOURCE, instance.webView.url)
+                assertEquals(SOURCE, page.confirmedUrl)
+                assertTrue(page.isSelected && !page.loading)
+            }
+        } catch (error: Throwable) {
+            throw AssertionError("Script block verification failed: ${diagnostics()}", error)
+        } finally {
+            main { host.removeListener(listener) }
+        }
         tapLink(CUSTOM)
         prompt()
         val next = main { host.openTab(0, true) }

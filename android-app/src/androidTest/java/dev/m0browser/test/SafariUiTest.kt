@@ -3078,6 +3078,46 @@ class SafariUiTest {
                             "reachedZero=${sampledHeights.any { it == 0 }}\nheights=$sampledHeights\n" +
                             "webOrigin=$webOrigin\nwebTop=$handoffTop\nwebBottom=$handoffBottom\nbarTop=$handoffBarTop\n" +
                             "keyboardHeight=$handoffKeyboard\nwindowHeight=$windowHeight\nwebKeyboardResized=true\n")
+                } catch (error: Throwable) {
+                    // Capture the failed state before finally clears focus and hides the IME.
+                    val diagnostic = org.json.JSONObject().put("error", error.toString())
+                    val native = runCatching {
+                        M0TestSupport.runOnMainSyncReturn {
+                            val top = webTop()
+                            val keyboard = keyboardHeight()
+                            org.json.JSONObject()
+                                .put("requested", requested).put("initialHeight", initialIme)
+                                .put("requestHeight", requestHeight).put("requestPreviousHeight", requestPreviousHeight)
+                                .put("requestFocused", requestFocused).put("showAccepted", showAccepted)
+                                .put("webFocused", web.hasFocus()).put("windowFocused", web.hasWindowFocus())
+                                .put("focusedView", decor.findFocus()?.javaClass?.name ?: org.json.JSONObject.NULL)
+                                .put("heights", org.json.JSONArray(heights.toList()))
+                                .put("keyboardHeight", keyboard).put("keyboardThreshold", 80 * density)
+                                .put("keyboardAboveThreshold", keyboard > 80 * density)
+                                .put("webOrigin", webOrigin).put("webTop", top)
+                                .put("webHeight", web.height).put("webBottom", top + web.height)
+                                .put("windowHeight", windowHeight).put("currentWindowHeight", decor.height)
+                        }
+                    }
+                    native.onSuccess { diagnostic.put("native", it) }
+                        .onFailure { diagnostic.put("nativeCaptureError", it.toString()) }
+                    runCatching {
+                        rule.onNodeWithTag("floating_bar", useUnmergedTree = true)
+                            .fetchSemanticsNode().boundsInWindow.top
+                    }.onSuccess { barTop ->
+                        diagnostic.put("barTop", barTop)
+                        native.getOrNull()?.let { state ->
+                            val delta = kotlin.math.abs(state.getInt("webBottom") - barTop)
+                            diagnostic.put("webBottomBarDelta", delta).put("geometryWithinTolerance", delta <= 2f)
+                        }
+                    }.onFailure { diagnostic.put("barCaptureError", it.toString()) }
+                    val details = diagnostic.toString(2)
+                    val saveError = runCatching {
+                        File(reports, "address-ime-handoff-failure.json").writeText(details)
+                    }.exceptionOrNull()
+                    throw AssertionError("IME handoff verification failed: $details", error).also {
+                        if (saveError != null) it.addSuppressed(saveError)
+                    }
                 } finally {
                     M0TestSupport.runOnMainSync {
                         decor.setWindowInsetsAnimationCallback(null)
