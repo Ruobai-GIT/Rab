@@ -112,12 +112,49 @@ check_status() {
   [[ $payload =~ $pattern ]] || return 1
   printf '%s' "$payload"
 }
+check_ready() {
+  local phase=$1 log=$2 line payload= count=0 pattern snapshot number
+  local outcome samples transitions first last
+  number='(0|[1-9][0-9]{0,5})'
+  snapshot='b[01]f[01]l(INITIALIZED|CREATED|STARTED|RESUMED|DESTROYED)p[01]x[01]d[01]'
+  pattern="^phase=$phase outcome=(ready|failed) samples=$number transitions=$number first=(unknown|$snapshot) last=(unknown|$snapshot)$"
+  while IFS= read -r line; do
+    [[ $line == *rabVaultReady* ]] || continue
+    count=$((count + 1))
+    [[ $count == 1 && $line == *'INSTRUMENTATION_STATUS: rabVaultReady='* ]] || return 1
+    payload=${line#*INSTRUMENTATION_STATUS: rabVaultReady=}
+    [[ ${#payload} -le 498 && $payload =~ $pattern ]] || return 1
+  done <<< "$log"
+  [[ $count == 1 ]] || return 1
+  # The regex fixes field order and characters before splitting or arithmetic.
+  read -r _ outcome samples transitions first last <<< "$payload"
+  outcome=${outcome#outcome=}
+  samples=${samples#samples=}
+  transitions=${transitions#transitions=}
+  first=${first#first=}
+  last=${last#last=}
+  if [[ $samples == 0 ]]; then
+    [[ $transitions == 0 && $first == unknown && $last == unknown ]] || return 1
+  else
+    [[ $first != unknown && $last != unknown && $transitions -lt $samples ]] || return 1
+  fi
+  [[ $transitions != 0 || $first == "$last" ]] || return 1
+  [[ $outcome != ready || ( $samples != 0 && $last == b1f1* ) ]] || return 1
+  # Only the validated ASCII record reaches CI; raw stdout stays in memory.
+  printf 'rabVaultReady=%s\n' "$payload" >&2
+  [[ $outcome == ready ]] && return 0
+  return 2
+}
 run_phase() {
-  local phase=$1 code=$2 uid=$3 log rc=0
+  local phase=$1 code=$2 uid=$3 log rc=0 ready_rc=0
   log=$(device 180 shell am instrument -w -e class dev.m0browser.test.EmulatorPasswordVaultTest \
     -e vaultUpgradePhase "$phase" -e vaultUpgradeCode "$candidate" -e vaultUpgradeId "$marker" \
     dev.m0browser.test/androidx.test.runner.AndroidJUnitRunner) || rc=$?
-  if [[ $rc == 0 ]] && check_status "$phase" "$code" "$uid" "$log"; then
+  check_ready "$phase" "$log" || ready_rc=$?
+  if [[ $ready_rc == 1 ]]; then
+    echo 'Invalid vault readiness protocol' >&2
+  fi
+  if [[ $rc == 0 && $ready_rc == 0 ]] && check_status "$phase" "$code" "$uid" "$log"; then
     return 0
   fi
   # Only source locations, never exception messages, arguments or form data.

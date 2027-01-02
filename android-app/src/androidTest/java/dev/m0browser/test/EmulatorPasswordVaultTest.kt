@@ -9,6 +9,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebResourceResponse
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.m0browser.MainActivity
@@ -124,6 +125,69 @@ class EmulatorPasswordVaultTest {
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
+    private data class VaultReadySnapshot(
+        val bridge: Boolean,
+        val focus: Boolean,
+        val lifecycle: String,
+        val pending: Boolean,
+        val finishing: Boolean,
+        val destroyed: Boolean,
+    ) {
+        fun protocolValue(): String {
+            fun bit(value: Boolean) = if (value) "1" else "0"
+            return "b${bit(bridge)}f${bit(focus)}l${lifecycle}p${bit(pending)}x${bit(finishing)}d${bit(destroyed)}"
+        }
+    }
+
+    private fun awaitVaultUpgradeActivity(phase: String) {
+        var samples = 0
+        var transitions = 0
+        var first: VaultReadySnapshot? = null
+        var last: VaultReadySnapshot? = null
+        var waitFailure: Throwable? = null
+        try {
+            M0TestSupport.waitUntil("vault upgrade activity ready", 30_000L) {
+                val sample = main {
+                    val activity = rule.activity
+                    VaultReadySnapshot(
+                        bridge = activity.isRealBridgeReadyForTest(),
+                        focus = activity.hasWindowFocus(),
+                        lifecycle = when (activity.lifecycle.currentState) {
+                            Lifecycle.State.INITIALIZED -> "INITIALIZED"
+                            Lifecycle.State.CREATED -> "CREATED"
+                            Lifecycle.State.STARTED -> "STARTED"
+                            Lifecycle.State.RESUMED -> "RESUMED"
+                            Lifecycle.State.DESTROYED -> "DESTROYED"
+                        },
+                        pending = M0TestSupport.app().pendingActivity === activity,
+                        finishing = activity.isFinishing,
+                        destroyed = activity.isDestroyed,
+                    )
+                }
+                samples = minOf(samples + 1, 999_999)
+                if (last != null && last != sample) transitions = minOf(transitions + 1, 999_998)
+                if (first == null) first = sample
+                last = sample
+                sample.bridge && sample.focus
+            }
+        } catch (error: Throwable) {
+            waitFailure = error
+            throw error
+        } finally {
+            try {
+                // Fixed enums/bits and bounded counters keep this ASCII-only report below 512 bytes.
+                val outcome = if (waitFailure == null) "ready" else "failed"
+                val report = "phase=$phase outcome=$outcome samples=$samples transitions=$transitions " +
+                    "first=${first?.protocolValue() ?: "unknown"} last=${last?.protocolValue() ?: "unknown"}"
+                instrumentation.sendStatus(0, Bundle().apply { putString("rabVaultReady", report) })
+            } catch (reportFailure: Throwable) {
+                val original = waitFailure
+                if (original == null) throw reportFailure
+                if (reportFailure !== original) original.addSuppressed(reportFailure)
+            }
+        }
+    }
+
     // The same test APK runs against the old and new apps on a dedicated emulator.
     // The runner compares UID and both digests across the in-place installation.
     private fun vaultUpgrade(args: Bundle) {
@@ -170,9 +234,7 @@ class EmulatorPasswordVaultTest {
         val (fileHash, rowHash) = try {
             service.flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
             ui.serviceInfo = service
-            M0TestSupport.waitUntil("vault upgrade activity ready", 30_000L) {
-                main { rule.activity.isRealBridgeReadyForTest() && rule.activity.hasWindowFocus() }
-            }
+            awaitVaultUpgradeActivity(if (seed) "seed" else "verify")
             vault.prepareUnlock()
             authenticate()
             vault.unlock()
