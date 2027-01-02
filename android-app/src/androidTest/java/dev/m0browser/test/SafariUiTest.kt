@@ -3023,6 +3023,23 @@ class SafariUiTest {
                 var requestFocused = false
                 var showAccepted = false
                 val decor = rule.activity.window.decorView
+                val scaleKey = android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+                val resolver = rule.activity.contentResolver
+                val originalScale = android.provider.Settings.Global.getString(resolver, scaleKey)
+                val originalScaleValue = originalScale?.toFloatOrNull() ?: 1f
+                check(originalScale == null || (originalScale.toFloatOrNull()?.let { it.isFinite() && it > 0f } == true))
+                // A busy emulator can deliver only the endpoints of a short IME hide.
+                // Extend this one real animation to exercise the closing-frame injection;
+                // never substitute an endpoint or repeat the action.
+                val handoffScale = 10f
+                var requestScale = -1f
+                fun setAnimatorScale(value: String?) {
+                    val command = if (value == null) "settings delete global animator_duration_scale"
+                        else "settings put global animator_duration_scale $value"
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+                    ).bufferedReader().use { it.readText() }
+                }
                 val callback = object : android.view.WindowInsetsAnimation.Callback(
                     android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
                     override fun onProgress(insets: WindowInsets, runningAnimations: MutableList<android.view.WindowInsetsAnimation>): WindowInsets {
@@ -3034,6 +3051,7 @@ class SafariUiTest {
                                 requested = true
                                 requestHeight = height
                                 requestPreviousHeight = previousHeight
+                                requestScale = ValueAnimator.getDurationScale()
                                 requestFocused = web.requestFocus() && web.hasFocus()
                                 showAccepted = rule.activity.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                                     .showSoftInput(web, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
@@ -3044,6 +3062,10 @@ class SafariUiTest {
                 }
                 M0TestSupport.runOnMainSync { decor.setWindowInsetsAnimationCallback(callback) }
                 try {
+                    setAnimatorScale(handoffScale.toString())
+                    rule.waitUntil(5_000L) {
+                        M0TestSupport.runOnMainSyncReturn { ValueAnimator.getDurationScale() == handoffScale }
+                    }
                     click("cancel_edit")
                     rule.awaitAddressControl("tabs_button")
                     rule.waitUntil(15_000L) {
@@ -3056,6 +3078,7 @@ class SafariUiTest {
                         assertTrue("no web input request during the address hide", requested)
                         assertTrue("web input request was outside a positive closing frame: $requestHeight/$initialIme",
                             requestHeight in 1 until initialIme && requestHeight < requestPreviousHeight)
+                        assertEquals("handoff animation scale was not applied", handoffScale, requestScale, 0f)
                         assertTrue("web input did not acquire native focus", requestFocused)
                         assertTrue("platform did not accept the web input show request", showAccepted)
                         assertTrue("web input lost native focus", web.hasFocus())
@@ -3072,6 +3095,7 @@ class SafariUiTest {
                     assertTrue(handoffBottom < windowHeight - handoffKeyboard)
                     File(reports, "address-ime-handoff.txt").writeText(
                         "animated=true\npolicyCases=$policyCases\nrequestedDuringHide=true\n" +
+                            "originalAnimatorScale=$originalScale\nhandoffAnimatorScale=$requestScale\n" +
                             "initialHeight=$initialIme\nrequestHeight=$requestHeight\n" +
                             "requestPreviousHeight=$requestPreviousHeight\nshowAccepted=true\n" +
                             "requestFocused=true\nwebFocused=true\nminHeight=${sampledHeights.min()}\n" +
@@ -3089,6 +3113,9 @@ class SafariUiTest {
                                 .put("requested", requested).put("initialHeight", initialIme)
                                 .put("requestHeight", requestHeight).put("requestPreviousHeight", requestPreviousHeight)
                                 .put("requestFocused", requestFocused).put("showAccepted", showAccepted)
+                                .put("originalAnimatorScale", originalScale ?: org.json.JSONObject.NULL)
+                                .put("handoffAnimatorScale", handoffScale).put("requestAnimatorScale", requestScale)
+                                .put("currentAnimatorScale", ValueAnimator.getDurationScale())
                                 .put("webFocused", web.hasFocus()).put("windowFocused", web.hasWindowFocus())
                                 .put("focusedView", decor.findFocus()?.javaClass?.name ?: org.json.JSONObject.NULL)
                                 .put("heights", org.json.JSONArray(heights.toList()))
@@ -3119,10 +3146,18 @@ class SafariUiTest {
                         if (saveError != null) it.addSuppressed(saveError)
                     }
                 } finally {
-                    M0TestSupport.runOnMainSync {
-                        decor.setWindowInsetsAnimationCallback(null)
-                        web.clearFocus()
-                        web.windowInsetsController?.hide(WindowInsets.Type.ime())
+                    try {
+                        M0TestSupport.runOnMainSync {
+                            decor.setWindowInsetsAnimationCallback(null)
+                            web.clearFocus()
+                            web.windowInsetsController?.hide(WindowInsets.Type.ime())
+                        }
+                    } finally {
+                        setAnimatorScale(originalScale)
+                        rule.waitUntil(5_000L) {
+                            android.provider.Settings.Global.getString(resolver, scaleKey) == originalScale &&
+                                M0TestSupport.runOnMainSyncReturn { ValueAnimator.getDurationScale() == originalScaleValue }
+                        }
                     }
                 }
                 rule.waitUntil(10_000L) { keyboardHeight() == 0 }
