@@ -1,0 +1,77 @@
+{
+  "schema": 3,
+  "repository": "Ruobai-GIT/Rab",
+  "revision": "19c1155d02eca48fcb2c609f8c72dca487b1fd97",
+  "bindingStatus": "bound",
+  "candidateConfigSha256": "0f01909b207a7f6da6b7a794bd6283361b99d5a8045bd908b7cb95e409b84ffc",
+  "workflowSha256": "096afbf868da46833d4f6042a8fe821a87a3a28fdaea85b5cf5f87bab97ab1a7",
+  "files": {
+    "runner.py": "bcc39a0759c6debac5f0adf1cc076253279f67cd823edd46a1d918944613a148",
+    "candidate_config.py": "35cf269119462a0c5c3f20f976434b3c0ed8aa880ba096f7dad71316d51e2e43",
+    "candidate-config.json": "0f01909b207a7f6da6b7a794bd6283361b99d5a8045bd908b7cb95e409b84ffc",
+    "baseline-prior.json": "0b3dc12d893ce301bb6fd46e3fec584cd3a457248ab1a4985015e6077962a52c",
+    "validators/acquire-artifacts.py": "c82c4b91ddcbc42f3822d56a06174bf8dcde199f9d66d5f34c33df64cf1d9b0c",
+    "validators/verify-motion-package.py": "41727a1203302293115d4fbe893346297559946970177faf6725c92f16cbbd00",
+    "validators/verify-vault-results.py": "51ad772dd0b4352e3f8c0ad0b045427024888e42faa14256edffacb792eff973",
+    "validators/rab_safari_tests.py": "aca52aa1160026667fc65d8e7ef63f7ff77b95797def7bb541b99f5f89a1ce18",
+    "validators/rab_upgrade_evidence.py": "021fb06ae51d05136839cab23102170e8be6ac772639ddc8f42bd47aa85e74be",
+    "validators/check-overview-chrome.py": "2eb56cf03e3c2ad29a88f994e796ca07f9b088c2e0c58e1a7ddf031db0ead319",
+    "validators/check-portrait-landing.py": "32a181cbbacae07d684c40b658776dba6ff38ac96f32aaa590726519041fa9d7",
+    "validators/prepare-motion-release.py": "d3d9c5476b1a8ac68fbab5c959c8c4389ca3e2df08a59ff691a102371c03b835",
+    "validators/prepare-onboarding-release.py": "3543af62c4cce343e6a42b55236343bd209bd5676843bbe573880fa9ba084ea7",
+    "validators/publish-motion.py": "f8ffba54a390e3d175ebd638770dc7e90fcfb33e2e5c019209caf843f7149ffb",
+    "validators/rab_cloud.py": "91f5b2a448b52f3347506f68b229151e23a566da9d1bf2c4ef415b56d6582235",
+    "validators/sync-onboarding-homepage.py": "51d7db413ad6b53a7e625f5127a34218a79aeb170abfc3498f481ddd0dd59702",
+    "validators/sync-motion-homepage.py": "85b5fe578c2bc921a4a52ef305369216a49a34010907f84e41f257a658923c38",
+    "validators/candidate-binding.json": "a13874e2c297fdfdbdddc1150d11a0a7175ae2081bb159b3e7903ef2d2277d07"
+  },
+  "originalGateScripts": {
+    "acquire-artifacts.py": "c82c4b91ddcbc42f3822d56a06174bf8dcde199f9d66d5f34c33df64cf1d9b0c",
+    "verify-motion-package.py": "41727a1203302293115d4fbe893346297559946970177faf6725c92f16cbbd00",
+    "verify-vault-results.py": "51ad772dd0b4352e3f8c0ad0b045427024888e42faa14256edffacb792eff973",
+    "rab_safari_tests.py": "aca52aa1160026667fc65d8e7ef63f7ff77b95797def7bb541b99f5f89a1ce18",
+    "rab_upgrade_evidence.py": "021fb06ae51d05136839cab23102170e8be6ac772639ddc8f42bd47aa85e74be",
+    "check-overview-chrome.py": "2eb56cf03e3c2ad29a88f994e796ca07f9b088c2e0c58e1a7ddf031db0ead319",
+    "check-portrait-landing.py": "32a181cbbacae07d684c40b658776dba6ff38ac96f32aaa590726519041fa9d7",
+    "prepare-motion-release.py": "d3d9c5476b1a8ac68fbab5c959c8c4389ca3e2df08a59ff691a102371c03b835",
+    "prepare-onboarding-release.py": "3543af62c4cce343e6a42b55236343bd209bd5676843bbe573880fa9ba084ea7"
+  },
+  "publicationScripts": {
+    "publish-motion.py": "f8ffba54a390e3d175ebd638770dc7e90fcfb33e2e5c019209caf843f7149ffb",
+    "rab_cloud.py": "91f5b2a448b52f3347506f68b229151e23a566da9d1bf2c4ef415b56d6582235",
+    "sync-onboarding-homepage.py": "51d7db413ad6b53a7e625f5127a34218a79aeb170abfc3498f481ddd0dd59702",
+    "sync-motion-homepage.py": "85b5fe578c2bc921a4a52ef305369216a49a34010907f84e41f257a658923c38"
+  },
+  "sourceAdaptations": [
+    {
+      "name": "prepare-motion-release.py",
+      "source": "prepare-128-motion-release.py",
+      "category": "original-gate",
+      "sha256": "d3d9c5476b1a8ac68fbab5c959c8c4389ca3e2df08a59ff691a102371c03b835",
+      "change": "Render-only 127 failed-seed history and readiness observation disclosure; no gate/control changes."
+    },
+    {
+      "name": "sync-motion-homepage.py",
+      "source": "homepage-128/sync-motion-homepage.py",
+      "category": "publication-or-homepage",
+      "sha256": "85b5fe578c2bc921a4a52ef305369216a49a34010907f84e41f257a658923c38",
+      "change": "Render-only 127 history and two prospective observation statement conversions for actual successful 128 publication only; all guards/assertions/main operations preserved."
+    },
+    {
+      "name": "candidate-binding.json",
+      "source": "homepage-128/candidate-binding.json",
+      "category": "publication-data",
+      "sha256": "a13874e2c297fdfdbdddc1150d11a0a7175ae2081bb159b3e7903ef2d2277d07",
+      "change": "Exact bound six-field candidate 128 identity from both freshly successful runs; cloud content gates remain required."
+    }
+  ],
+  "localEntryPoints": {
+    "control.py": "8df239d593260a81da02e689ab479baadf1ebc98d079d234e1b74ac17183db92",
+    "fetch.py": "858752b9e6062465996d2435c5cab4bb19fa99b93ddd92e6e1e6a8d44f4144df",
+    "offline-check.py": "0f22c829ed15c67ec3a7310edfe4842a95592f5ff774baf3224f053c37b3fc9c"
+  },
+  "validatorSourcesSha256": "1e6e2996d1553918d518cff324a38fc1815b4c3d3bc0309300caacb3f0b89916",
+  "publicationDataFiles": {
+    "candidate-binding.json": "a13874e2c297fdfdbdddc1150d11a0a7175ae2081bb159b3e7903ef2d2277d07"
+  }
+}

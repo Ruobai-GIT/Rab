@@ -1,0 +1,25 @@
+{
+  "prior": {
+    "name": "Rab",
+    "package": "dev.m0browser",
+    "version": "0.2.85",
+    "code": 20085,
+    "abi": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "aligned16k": true,
+    "signer": "4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609",
+    "sha256": "a90860fefa49e5ed93a7faff792b8a5044bd63a753da6dfbbc0eb7bf79003240",
+    "size": 26795608,
+    "run": 52472956947,
+    "commit": "c6900344b407bbe414249310450bdb561b71e3da"
+  },
+  "provenance": {
+    "type": "minimal-extract-from-previously-verified-package-metadata",
+    "source": "52965307987/package-check.json",
+    "sourceSha256": "0f244937549ead0fe681cde059bded582b2a7f722fc93082120a0b57800af655",
+    "extraction": "Only the prior object is reused; no current-candidate result is imported.",
+    "limitations": "Baseline APK is not downloaded again; exact fixed identity, digest, signer and size are enforced by the unchanged verifier."
+  }
+}

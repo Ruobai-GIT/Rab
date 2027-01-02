@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "status": "bound",
+  "repository": "Ruobai-GIT/Rab",
+  "repository_id": 1509667314,
+  "source_branch": "feat/safari-ui",
+  "revision": "19c1155d02eca48fcb2c609f8c72dca487b1fd97",
+  "version": "0.2.128",
+  "previous_release": "v0.2.112",
+  "tooling_branch": "ci/motion-evidence-128",
+  "build": {
+    "run_id": 53290828523,
+    "run_number": 128,
+    "run_attempt": 1,
+    "workflow": ".github/workflows/m0.yml",
+    "api35_job_id": 165037192674,
+    "artifacts": [
+      {
+        "id": 18462928496,
+        "name": "m0-apks",
+        "bytes": 20440948,
+        "sha256": "a65c3f41e7b495742ef17fd41f5554b5dad8827d771751e46a2378d731efa593"
+      },
+      {
+        "id": 18462909756,
+        "name": "m0-test-results-api29_x86_64_no_multi_profile",
+        "bytes": 646295,
+        "sha256": "5895783bce2bb36126d30d5406da0d6261cffcd2538b35956ae3c7f6806355f7"
+      },
+      {
+        "id": 18465285048,
+        "name": "m0-test-results-api35_x86_64_full_suite",
+        "bytes": 271471288,
+        "sha256": "763b4c0e9a800acdb8bf3858229ca65d68f9a30fa8ab98b42bb2df3ff0c1a53f"
+      },
+      {
+        "id": 18464533420,
+        "name": "m0-test-results-api36_x86_64_ps16k",
+        "bytes": 828336,
+        "sha256": "2d9ad86fbeeac9f7feef58e48c64b4e1ab526621e7623691cd7d63417e35874d"
+      },
+      {
+        "id": 18463870157,
+        "name": "m0-vault-upgrade",
+        "bytes": 552,
+        "sha256": "93754f40fd0d87d4292b127278def9b14260862c5b76dcb8fd4779cc83ea666a"
+      }
+    ]
+  },
+  "rerun": {
+    "run_id": 53291665408,
+    "run_attempt": 1,
+    "workflow": ".github/workflows/emulator-rerun.yml",
+    "api35_job_id": 165037285637,
+    "artifacts": [
+      {
+        "id": 18464230366,
+        "name": "m0-test-results-api29_x86_64_no_multi_profile",
+        "bytes": 645540,
+        "sha256": "07c9c5b2bc34b90cb14147684563ae2c9305bf3ce5ec9b6ac491399af8dc785a"
+      },
+      {
+        "id": 18463894897,
+        "name": "m0-test-results-api35_x86_64_full_suite",
+        "bytes": 40991866,
+        "sha256": "14d94cb8d604fd5226420b739911150acb14babf80b1f3112c2de5c3558a82a4"
+      },
+      {
+        "id": 18464121757,
+        "name": "m0-test-results-api36_x86_64_ps16k",
+        "bytes": 834974,
+        "sha256": "d232688bc8c77c7220d76982cdd8a857ba0aabed4054a5718a335017f2fea6fc"
+      }
+    ]
+  },
+  "export": {
+    "artifact_name": "rab-motion-128-audit",
+    "max_bytes": 83886080,
+    "motion_frame_families": [
+      "40",
+      "65",
+      "69",
+      "70",
+      "71"
+    ]
+  },
+  "review": {
+    "expected_safari_ui_test_count": 33,
+    "handoff_regression_test": "selectedStartPageKeepsRealRowsAndScrollThroughTheCardHandoff",
+    "visual_review_required": true,
+    "notes_hash_required_for_publish": true
+  }
+}
