@@ -9,6 +9,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -33,10 +34,12 @@ internal class StartPageRender(
     var backgroundReady by mutableStateOf(false)
     var bounds by mutableStateOf(Rect.Zero)
 
-    fun matches(tab: TabInfoDto, page: Rect): Boolean = tab.mode == 0u && tab.confirmedUrl.isBlank() &&
-        tab.tabId == tabId && backgroundReady && !bounds.isEmpty && bounds == page &&
+    fun isReady(page: Rect): Boolean = backgroundReady && !page.isEmpty && bounds == page &&
         content.size.width.toFloat() == page.width && content.size.height.toFloat() == page.height &&
         background.size.width >= page.right && background.size.height >= page.bottom
+
+    fun matches(tab: TabInfoDto, page: Rect): Boolean = tab.mode == 0u && tab.confirmedUrl.isBlank() &&
+        tab.tabId == tabId && isReady(page)
 }
 
 @Composable
@@ -62,7 +65,16 @@ internal fun Modifier.recordStartContent(render: StartPageRender?): Modifier = i
     render.content.record { this@drawWithContent.drawContent() }
     val page = render.viewport.value
     render.bounds = if (!page.isEmpty && size == page.size) page else Rect.Zero
-    drawLayer(render.content)
+    if (render.isReady(page)) drawStartPage(render, page) else drawLayer(render.content)
+}
+
+/** Keep the live shadow-casting face as opaque as the parked preview without
+ * baking the wallpaper into the independent content display list. */
+private fun DrawScope.drawStartPage(render: StartPageRender, page: Rect) {
+    clipRect(0f, 0f, page.width, page.height) {
+        translate(-page.left, -page.top) { drawLayer(render.background) }
+        drawLayer(render.content)
+    }
 }
 
 /** Reuse the actual scrolled content and the corresponding slice of the full
@@ -72,12 +84,9 @@ internal fun RenderedStartPreview(render: StartPageRender, modifier: Modifier = 
     Box(modifier.fillMaxSize().testTag("start_preview_" + render.tabId)) {
         Canvas(Modifier.fillMaxSize().clipToBounds().testTag("start_render_" + render.tabId).clearAndSetSemantics { }) {
             val page = render.bounds
-            if (page.isEmpty || !render.backgroundReady) return@Canvas
+            if (!render.isReady(page)) return@Canvas
             scale(size.width / page.width, pivot = Offset.Zero) {
-                clipRect(0f, 0f, page.width, page.height) {
-                    translate(-page.left, -page.top) { drawLayer(render.background) }
-                    drawLayer(render.content)
-                }
+                drawStartPage(render, page)
             }
         }
     }

@@ -768,6 +768,53 @@ class SafariUiTest {
         } finally { if (expected !== source) expected.recycle() }
     }
 
+    // Text/row edges do not detect a flat grey band. Keep each column separate
+    // so a narrow strip cannot disappear into an otherwise correct page average.
+    private fun assertStartRenderBackground(source: Bitmap, preview: Bitmap, label: String) {
+        val expected = Bitmap.createScaledBitmap(source, preview.width, preview.height, true)
+        try {
+            fun difference(a: Int, b: Int): Int = maxOf(
+                kotlin.math.abs(Color.red(a) - Color.red(b)),
+                kotlin.math.abs(Color.green(a) - Color.green(b)),
+                kotlin.math.abs(Color.blue(a) - Color.blue(b)))
+            val inset = maxOf(3, preview.width / 100)
+            val top = preview.height / 10
+            val bottom = preview.height * 9 / 10
+            for (band in 0 until 4) {
+                val firstY = top + (bottom - top) * band / 4
+                val lastY = top + (bottom - top) * (band + 1) / 4
+                var leftColumns = 0
+                var rightColumns = 0
+                for (x in inset until preview.width - inset) {
+                    var flat = 0
+                    var mismatched = 0
+                    for (y in firstY + 2 until lastY - 2 step 2) {
+                        val pixel = expected.getPixel(x, y)
+                        if (Color.alpha(pixel) < 250) continue
+                        val neighbours = intArrayOf(expected.getPixel(x - 2, y), expected.getPixel(x + 2, y),
+                            expected.getPixel(x, y - 2), expected.getPixel(x, y + 2))
+                        if (neighbours.any { Color.alpha(it) < 250 || difference(pixel, it) > 4 }) continue
+                        var nearest = 255
+                        for (dy in -1..1) for (dx in -1..1) {
+                            val actual = preview.getPixel(x + dx, y + dy)
+                            if (Color.alpha(actual) >= 250) nearest = minOf(nearest, difference(pixel, actual))
+                        }
+                        flat++
+                        if (nearest > 18) mismatched++
+                    }
+                    if (flat < 12) continue
+                    if (x < preview.width * .12f) leftColumns++
+                    if (x >= preview.width * .88f) rightColumns++
+                    assertTrue("$label background band$band column$x changed: $mismatched/$flat",
+                        mismatched * 10 <= flat)
+                }
+                val minimumColumns = maxOf(4, preview.width / 100)
+                assertTrue("$label band$band needs flat left/right background: $leftColumns/$rightColumns",
+                    leftColumns >= minimumColumns && rightColumns >= minimumColumns)
+            }
+        } finally { if (expected !== source) expected.recycle() }
+    }
+
     @Test
     fun selectedStartPageKeepsRealRowsAndScrollThroughTheCardHandoff() {
         val bridge = M0TestSupport.app().getBrowserBridgeBlocking(timeoutMs = 10_000L)
@@ -800,6 +847,22 @@ class SafariUiTest {
                 region
             }
             val source = rule.onNodeWithTag("start_page").captureToImage().asAndroidBitmap()
+            // start_page can contain transparent content above a sibling wallpaper.
+            // Sample the composed page as well, so empty alpha is never a colour oracle.
+            val sourceRoot = rule.onRoot().captureToImage().asAndroidBitmap()
+            val sourceSurface = Bitmap.createBitmap(sourceRoot, page.left.toInt(), page.top.toInt(),
+                page.width.toInt(), page.height.toInt())
+            if (sourceSurface !== sourceRoot) sourceRoot.recycle()
+            fun saveFace(name: String, bitmap: Bitmap) {
+                if (!captureMotion) return
+                M0TestSupport.runOnMainSync {
+                    check(rule.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+                    check(host.currentSnapshot().tabs.none { it.mode == 1u })
+                }
+                File(reports, "motion-71-$label-$name.png").outputStream().use {
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
             var beforeParked: Bitmap? = null
             fun terminalFrame(index: Int) {
                 val progress = overviewChromeFrame().browse.progress
@@ -813,10 +876,13 @@ class SafariUiTest {
                     val height = visible.height.toInt().coerceAtMost(root.height - top)
                     beforeParked?.recycle()
                     beforeParked = Bitmap.createBitmap(root, left, top, width, height)
+                    saveFace("contact-face-$index", requireNotNull(beforeParked))
                 } finally { root.recycle() }
                 frame("71-$label-contact-" + index)
+                assertStartRenderBackground(sourceSurface, requireNotNull(beforeParked), "$label source-to-contact$index")
             }
             try {
+                saveFace("source-face", sourceSurface)
                 if (toolbar) {
                     rule.mainClock.autoAdvance = false
                     try {
@@ -834,18 +900,21 @@ class SafariUiTest {
                 val preview = rule.onNodeWithTag("start_render_$tabId", useUnmergedTree = true)
                     .assertIsDisplayed().captureToImage().asAndroidBitmap()
                 try {
+                    saveFace("parked-face", preview)
                     assertStartRenderPixels(source, preview, regions, "$label source-to-card")
+                    assertStartRenderBackground(sourceSurface, preview, "$label source-to-card")
                     if (ValueAnimator.areAnimatorsEnabled()) {
                         val contact = requireNotNull(beforeParked) { "$label must sample the final live face" }
                         val contactRegions = regions.map { region -> Rect(
                             region.left * contact.width / source.width, region.top * contact.height / source.height,
                             region.right * contact.width / source.width, region.bottom * contact.height / source.height) }
                         assertStartRenderPixels(contact, preview, contactRegions, "$label contact-to-card")
+                        assertStartRenderBackground(contact, preview, "$label contact-to-card")
                     }
                 } finally { preview.recycle() }
                 frame("71-$label-parked")
                 click("tabs_done")
-            } finally { source.recycle(); beforeParked?.recycle(); rule.mainClock.autoAdvance = true }
+            } finally { source.recycle(); sourceSurface.recycle(); beforeParked?.recycle(); rule.mainClock.autoAdvance = true }
         }
         fun centerMarkers(container: String, texts: List<String>) {
             // Frequent precedes recent in a separate lazy item; locating it first keeps
