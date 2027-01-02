@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Recompute complete gates; publishing requires the reviewed publish integration
+        description: Recompute complete gates; publish also releases and synchronizes the homepage
         type: choice
         options:
           - verify
@@ -12,13 +12,18 @@ on:
         default: verify
         required: true
       expected_main:
-        description: Expected main SHA for a later reviewed homepage publication
+        description: Reviewed main SHA required for publishing the homepage
+        type: string
+        default: ''
+        required: false
+      reviewed_notes_sha256:
+        description: Reviewed release.md SHA256 required for publishing
         type: string
         default: ''
         required: false
 
 permissions:
-  contents: read
+  contents: write
   actions: read
 
 concurrency:
@@ -31,12 +36,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - name: Require the implemented verify mode
-        shell: bash
-        env:
-          AUDIT_MODE: ${{ inputs.mode }}
-        run: test "$AUDIT_MODE" = verify
-
       - name: Check out reviewed audit tooling
         uses: actions/checkout@v4
         with:
@@ -69,13 +68,22 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONDONTWRITEBYTECODE: '1'
           PYTHONUNBUFFERED: '1'
-        run: python3 -B tooling/tools/release-evidence/runner.py --workspace "$GITHUB_WORKSPACE"
+          AUDIT_MODE: ${{ inputs.mode }}
+          EXPECTED_MAIN: ${{ inputs.expected_main }}
+          REVIEWED_NOTES_SHA256: ${{ inputs.reviewed_notes_sha256 }}
+        run: >-
+          python3 -B tooling/tools/release-evidence/runner.py
+          --workspace "$GITHUB_WORKSPACE"
+          --mode "$AUDIT_MODE"
+          --expected-main "$EXPECTED_MAIN"
+          --reviewed-notes-sha256 "$REVIEWED_NOTES_SHA256"
 
       - name: Export reports and raw visual-review evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rab-motion-123-audit
           path: audit-export/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
           compression-level: 6
