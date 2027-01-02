@@ -1,41 +1,134 @@
-name: M0 Emulator Acceptance (reuse prebuilt APKs)
+name: Vault 127 readiness diagnostic (not release evidence)
 
 on:
   workflow_dispatch:
     inputs:
       source_run_id:
-        description: "Run ID of a build-release run that produced m0-apks"
+        description: "Fixed source: 53283263437; diagnostic only"
         required: true
         type: string
-      upgrade_from_run_id:
-        description: "Optional previous signed build to install on API 35 before testing the update"
-        required: false
-        type: string
-      camera_only:
-        description: "Run just the API 35 scanner checks with a virtual QR camera"
-        type: boolean
-        default: false
+        default: "53283263437"
 
 permissions:
   actions: read
   contents: read
 
 jobs:
-  camera:
-    if: inputs.camera_only
+  vault-upgrade:
+    if: github.repository == 'Ruobai-GIT/Rab' && github.ref == 'refs/heads/ci/vault-127-diagnostic' && inputs.source_run_id == '53283263437'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    env:
+      VAULT_DIAGNOSTIC: "true"
+      SOURCE_RUN_ID: "53283263437"
+      SOURCE_RUN_NUMBER: "127"
+      SOURCE_HEAD_SHA: "99475b043857d5c9dad635f1e856577b46bc2109"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Verify immutable source and extract its original signed APKs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, urllib.error, urllib.request, zipfile
+          run_id = 53283263437
+          revision = '99475b043857d5c9dad635f1e856577b46bc2109'
+          artifact_id = 18460331317
+          archive_sha = 'af9fe380e61c81a8ef662b315e48eccbc7f4303aca625cd0843cc5e1d4420a31'
+          root = 'https://api.github.com/repos/Ruobai-GIT/Rab/'
+          headers = {'Accept': 'application/vnd.github+json', 'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                     'User-Agent': 'Rab-vault-127-diagnostic'}
+          def api(path):
+              with urllib.request.urlopen(urllib.request.Request(root + path, headers=headers), timeout=30) as response:
+                  return json.load(response)
+          run = api('actions/runs/' + str(run_id))
+          assert (run['id'], run['run_number'], run['head_sha'], run['head_branch'], run['path'], run['run_attempt']) == (
+              run_id, 127, revision, 'feat/safari-ui', '.github/workflows/m0.yml', 1)
+          jobs = api('actions/runs/' + str(run_id) + '/attempts/1/jobs?per_page=100')['jobs']
+          builds = [job for job in jobs if job['name'] == 'build-release']
+          assert len(builds) == 1 and builds[0]['conclusion'] == 'success'
+          artifact = api('actions/artifacts/' + str(artifact_id))
+          assert artifact['id'] == artifact_id and artifact['name'] == 'm0-apks' and not artifact['expired']
+          assert artifact['digest'] == 'sha256:' + archive_sha
+          assert artifact['workflow_run']['id'] == run_id and artifact['workflow_run']['head_sha'] == revision
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, request, fp, code, msg, response_headers, newurl):
+                  return None
+          try:
+              urllib.request.build_opener(NoRedirect).open(
+                  urllib.request.Request(root + 'actions/artifacts/' + str(artifact_id) + '/zip', headers=headers), timeout=30)
+              raise AssertionError('Expected signed artifact redirect')
+          except urllib.error.HTTPError as error:
+              assert error.code == 302
+              location = error.headers['Location']
+          assert location.startswith('https://')
+          archive = pathlib.Path('vault-127-source.zip')
+          digest = hashlib.sha256()
+          with urllib.request.urlopen(urllib.request.Request(location, headers={'User-Agent': 'Rab-vault-127-diagnostic'}), timeout=90) as response, archive.open('wb') as output:
+              while True:
+                  block = response.read(1024 * 1024)
+                  if not block:
+                      break
+                  digest.update(block)
+                  output.write(block)
+          assert digest.hexdigest() == archive_sha
+          expected = {
+              'android-app-release.apk': '7d63cf83b4c1c5ebb2db752c71df6d9f660ba904fc1eedd8d55e61220683f2b3',
+              'android-app-release-androidTest.apk': '347b36efa8bbc8fd1ba25d3b1207399f2108aee117a11bf5fb7af31cbad1145e',
+          }
+          pathlib.Path('apks').mkdir()
+          with zipfile.ZipFile(archive) as bundle:
+              assert len(bundle.namelist()) == len(set(bundle.namelist()))
+              for name, sha in expected.items():
+                  data = bundle.read(name)
+                  assert hashlib.sha256(data).hexdigest() == sha
+                  pathlib.Path('apks', name).write_bytes(data)
+          archive.unlink()
+          output = pathlib.Path('test-results/vault-127-diagnostic')
+          output.mkdir(parents=True)
+          (output / 'source.json').write_text(json.dumps({
+              'diagnostic': True, 'release_evidence': False, 'source_run_id': run_id,
+              'source_run_number': 127, 'source_revision': revision, 'source_artifact_id': artifact_id,
+              'source_archive_sha256': archive_sha, 'original_apk_sha256': expected,
+              'tooling_run_id': os.environ['GITHUB_RUN_ID'], 'tooling_revision': os.environ['GITHUB_SHA'],
+          }, indent=2) + chr(10), encoding='utf-8')
+          print('Original 127 APK identities and complete source archive verified; diagnostic only.')
+          PY
+      - name: Verify the baseline and all three APK signing identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager=$(command -v sdkmanager || printf '%s' "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;35.0.0'
+          fi
+          mkdir baseline
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --connect-timeout 20 --max-time 120 \
+            https://github.com/Ruobai-GIT/Rab/releases/download/v0.2.102/Rab-0.2.102-release.apk \
+            --output baseline/Rab-0.2.102-release.apk
+          echo '311b03ccc93f4222ae1e192f7cf6f1c05e13710f90ec6a34152b1f96079cfc19  baseline/Rab-0.2.102-release.apk' | sha256sum -c -
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for apk in baseline/Rab-0.2.102-release.apk apks/android-app-release.apk apks/android-app-release-androidTest.apk; do
+            proof=$("$signer" verify --verbose --print-certs "$apk")
+            grep -Fxq 'Number of signers: 1' <<< "$proof"
+            grep -Fxq 'Signer #1 certificate SHA-256 digest: 4733acb721a44b28029cadd6dfafb26e8d98f8930136ab95eb0cecb28a498609' <<< "$proof"
+          done
+          echo 'Three original APK hashes/signing identities verified.'
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
-      - uses: actions/download-artifact@v4
-        with:
-          name: m0-apks
-          path: apks
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-      - uses: reactivecircus/android-emulator-runner@v2.38.0
+      - name: Run one original upgrade sequence with external readiness sampling
+        uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 35
           target: google_apis
@@ -44,109 +137,15 @@ jobs:
           cores: 4
           ram-size: 4096M
           disk-size: 4096M
+          emulator-boot-timeout: 420
           emulator-options: >-
             -no-window -no-audio -no-snapshot -no-boot-anim -gpu lavapipe -accel on
-            -camera-front emulated -camera-back imagefile:${{ github.workspace }}/fixtures/qr-camera.png
-          script: bash ${{ github.workspace }}/scripts/run_emulator_suite.sh
-        env:
-          SUITE: camera
+          disable-animations: true
+          script: bash scripts/run_vault_127_diagnostic.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: m0-camera-api35
-          path: test-results
+          name: vault-127-readiness-diagnostic-NOT-RELEASE
+          path: test-results/vault-127-diagnostic/
+          if-no-files-found: error
           retention-days: 7
-
-  emulator-tests:
-    if: '!inputs.camera_only'
-    runs-on: ubuntu-latest
-    # Keep API 36's regression budget aligned with the animated workflow.
-    timeout-minutes: ${{ matrix.suite == 'full' && 60 || matrix.suite == 'ps16k' && 50 || 35 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: api35_x86_64_full_suite
-            api_level: "35"
-            target: google_apis
-            abi: x86_64
-            expect_page_size: 4096
-            suite: full
-          - name: api36_x86_64_ps16k
-            api_level: "36"
-            target: google_apis_ps16k
-            abi: x86_64
-            expect_page_size: 16384
-            suite: ps16k
-          - name: api29_x86_64_no_multi_profile
-            api_level: "29"
-            target: google_apis
-            abi: x86_64
-            expect_page_size: 4096
-            suite: api29
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="666"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger
-          sudo chmod 666 /dev/kvm || true
-          ls -l /dev/kvm || true
-
-      - name: Download prebuilt release APKs
-        uses: actions/download-artifact@v4
-        with:
-          name: m0-apks
-          path: apks
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Download the previous signed APKs for the update test
-        if: matrix.suite == 'full' && inputs.upgrade_from_run_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: m0-apks
-          path: upgrade-from
-          run-id: ${{ inputs.upgrade_from_run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Run instrumented tests on emulator
-        uses: reactivecircus/android-emulator-runner@v2.38.0
-        with:
-          working-directory: ${{ github.workspace }}
-          api-level: ${{ matrix.api_level }}
-          target: ${{ matrix.target }}
-          arch: ${{ matrix.abi }}
-          profile: pixel_6
-          cores: 4
-          ram-size: 4096M
-          disk-size: 4096M
-          emulator-boot-timeout: 420
-          # Isolate the newer WebView tests from the intermittent host exits seen with SwiftShader.
-          emulator-options: >-
-            -no-window -no-audio -no-snapshot -no-boot-anim
-            -gpu ${{ matrix.suite == 'api29' && 'swiftshader' || 'lavapipe' }} -accel on
-            ${{ matrix.suite == 'full' && format('-camera-front emulated -camera-back imagefile:{0}/fixtures/qr-camera.png', github.workspace) || '' }}
-          disable-animations: true
-          script: bash ${{ github.workspace }}/scripts/run_emulator_suite.sh
-        env:
-          UPGRADE_FROM_RUN_ID: ${{ matrix.suite == 'full' && inputs.upgrade_from_run_id || '' }}
-          EXPECT_ABI: ${{ matrix.abi }}
-          EXPECT_PAGE_SIZE: ${{ matrix.expect_page_size }}
-          SUITE: ${{ matrix.suite }}
-
-      - name: Upload test logs and device info
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: m0-test-results-${{ matrix.name }}
-          path: test-results
-          retention-days: 14
