@@ -1,152 +1,81 @@
-name: M0 Emulator Acceptance (reuse prebuilt APKs)
+name: Rab 0.2.123 complete artifact audit
 
 on:
   workflow_dispatch:
     inputs:
-      source_run_id:
-        description: "Run ID of a build-release run that produced m0-apks"
+      mode:
+        description: Recompute complete gates; publishing requires the reviewed publish integration
+        type: choice
+        options:
+          - verify
+          - publish
+        default: verify
         required: true
+      expected_main:
+        description: Expected main SHA for a later reviewed homepage publication
         type: string
-      upgrade_from_run_id:
-        description: "Optional previous signed build to install on API 35 before testing the update"
+        default: ''
         required: false
-        type: string
-      camera_only:
-        description: "Run just the API 35 scanner checks with a virtual QR camera"
-        type: boolean
-        default: false
 
 permissions:
-  actions: read
   contents: read
+  actions: read
+
+concurrency:
+  group: rab-motion-123-artifact-audit
+  cancel-in-progress: false
 
 jobs:
-  camera:
-    if: inputs.camera_only
+  verify-existing-artifacts:
+    if: github.ref == 'refs/heads/ci/motion-evidence-123'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
-      - name: Enable KVM
-        run: sudo chmod 666 /dev/kvm
-      - uses: actions/download-artifact@v4
-        with:
-          name: m0-apks
-          path: apks
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-      - uses: reactivecircus/android-emulator-runner@v2.38.0
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          cores: 4
-          ram-size: 4096M
-          disk-size: 4096M
-          emulator-options: >-
-            -no-window -no-audio -no-snapshot -no-boot-anim -gpu lavapipe -accel on
-            -camera-front emulated -camera-back imagefile:${{ github.workspace }}/fixtures/qr-camera.png
-          script: bash ${{ github.workspace }}/scripts/run_emulator_suite.sh
+      - name: Require the implemented verify mode
+        shell: bash
         env:
-          SUITE: camera
-      - uses: actions/upload-artifact@v4
-        if: always()
+          AUDIT_MODE: ${{ inputs.mode }}
+        run: test "$AUDIT_MODE" = verify
+
+      - name: Check out reviewed audit tooling
+        uses: actions/checkout@v4
         with:
-          name: m0-camera-api35
-          path: test-results
-          retention-days: 7
+          ref: ${{ github.sha }}
+          path: tooling
+          persist-credentials: false
 
-  emulator-tests:
-    if: '!inputs.camera_only'
-    runs-on: ubuntu-latest
-    # Leave time for the full suite, the in-place upgrade and evidence collection.
-    timeout-minutes: ${{ matrix.suite == 'full' && 60 || 35 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: api35_x86_64_full_suite
-            api_level: "35"
-            target: google_apis
-            abi: x86_64
-            expect_page_size: 4096
-            suite: full
-          - name: api36_x86_64_ps16k
-            api_level: "36"
-            target: google_apis_ps16k
-            abi: x86_64
-            expect_page_size: 16384
-            suite: ps16k
-          - name: api29_x86_64_no_multi_profile
-            api_level: "29"
-            target: google_apis
-            abi: x86_64
-            expect_page_size: 4096
-            suite: api29
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
+      - name: Check out candidate source with complete history
+        uses: actions/checkout@v4
         with:
-          distribution: temurin
-          java-version: "21"
+          ref: feat/safari-ui
+          path: evidence/rust-android-browser
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Enable KVM
+      - name: Check Python and offline parser fixtures
+        shell: bash
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="666"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger
-          sudo chmod 666 /dev/kvm || true
-          ls -l /dev/kvm || true
+          python3 --version
+          python3 -B tooling/tools/release-evidence/runner.py --self-test
+          python3 -B tooling/tools/release-evidence/validators/acquire-artifacts.py --self-test
+          python3 -B tooling/tools/release-evidence/validators/verify-motion-package.py --self-test
+          python3 -B tooling/tools/release-evidence/validators/rab_safari_tests.py --self-test
+          python3 -B tooling/tools/release-evidence/validators/check-overview-chrome.py --self-test
+          python3 -B tooling/tools/release-evidence/validators/check-portrait-landing.py --self-test
 
-      - name: Download prebuilt release APKs
-        uses: actions/download-artifact@v4
-        with:
-          name: m0-apks
-          path: apks
-          run-id: ${{ inputs.source_run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Download the previous signed APKs for the update test
-        if: matrix.suite == 'full' && inputs.upgrade_from_run_id != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: m0-apks
-          path: upgrade-from
-          run-id: ${{ inputs.upgrade_from_run_id }}
-          github-token: ${{ github.token }}
-
-      - name: Run instrumented tests on emulator
-        uses: reactivecircus/android-emulator-runner@v2.38.0
-        with:
-          working-directory: ${{ github.workspace }}
-          api-level: ${{ matrix.api_level }}
-          target: ${{ matrix.target }}
-          arch: ${{ matrix.abi }}
-          profile: pixel_6
-          cores: 4
-          ram-size: 4096M
-          disk-size: 4096M
-          emulator-boot-timeout: 420
-          # Isolate the newer WebView tests from the intermittent host exits seen with SwiftShader.
-          emulator-options: >-
-            -no-window -no-audio -no-snapshot -no-boot-anim
-            -gpu ${{ matrix.suite == 'api29' && 'swiftshader' || 'lavapipe' }} -accel on
-            ${{ matrix.suite == 'full' && format('-camera-front emulated -camera-back imagefile:{0}/fixtures/qr-camera.png', github.workspace) || '' }}
-          disable-animations: true
-          script: bash ${{ github.workspace }}/scripts/run_emulator_suite.sh
+      - name: Recompute complete same-revision release evidence
+        shell: bash
         env:
-          UPGRADE_FROM_RUN_ID: ${{ matrix.suite == 'full' && inputs.upgrade_from_run_id || '' }}
-          EXPECT_ABI: ${{ matrix.abi }}
-          EXPECT_PAGE_SIZE: ${{ matrix.expect_page_size }}
-          SUITE: ${{ matrix.suite }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+          PYTHONUNBUFFERED: '1'
+        run: python3 -B tooling/tools/release-evidence/runner.py --workspace "$GITHUB_WORKSPACE"
 
-      - name: Upload test logs and device info
-        if: always()
+      - name: Export reports and raw visual-review evidence
         uses: actions/upload-artifact@v4
         with:
-          name: m0-test-results-${{ matrix.name }}
-          path: test-results
+          name: rab-motion-123-audit
+          path: audit-export/
+          if-no-files-found: error
           retention-days: 14
+          compression-level: 6
