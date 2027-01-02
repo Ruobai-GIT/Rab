@@ -60,8 +60,8 @@ jobs:
   emulator-tests:
     if: '!inputs.camera_only'
     runs-on: ubuntu-latest
-    # Leave time for the full suite, the in-place upgrade and evidence collection.
-    timeout-minutes: ${{ matrix.suite == 'full' && 60 || 35 }}
+    # Keep API 36's regression budget aligned with the animated workflow.
+    timeout-minutes: ${{ matrix.suite == 'full' && 60 || matrix.suite == 'ps16k' && 50 || 35 }}
     strategy:
       fail-fast: false
       matrix:

@@ -71,6 +71,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class SafariUiTest {
@@ -315,23 +316,44 @@ class SafariUiTest {
     private val captureMotion get() = InstrumentationRegistry.getArguments().getString("captureMotion") == "true"
     private val reports get() = File(M0TestSupport.context().getExternalFilesDir(null), "m0-reports").apply { mkdirs() }
 
-    // Only enabled on a fresh GitHub emulator. Capture this app window, never the display or a private tab.
-    private fun frame(name: String, inspect: (Bitmap) -> Unit = {}) {
-        if (!captureMotion) return
+    // Capture only this app window, never the display or a private tab. This also
+    // serves pixel assertions when saving motion evidence is disabled.
+    private fun captureWindowFrame(boundsInWindow: Rect? = null): Bitmap {
         rule.waitForIdle()
         val window = rule.activity.window
         val ready = CountDownLatch(1)
         var status = -1
         var attempts = 0
         val handler = Handler(Looper.getMainLooper())
+        var drawListener: ViewTreeObserver.OnDrawListener? = null
+        var active = true
+        var copying = false
         val bitmap = M0TestSupport.runOnMainSyncReturn {
             check(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
             check(host.currentSnapshot().tabs.none { it.mode == 1u })
             val decor = window.decorView
-            val image = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+            // Round the window-coordinate crop's edges without scaling its pixels.
+            // Do not mix boundsInRoot with the window's system-bar offset.
+            val crop = boundsInWindow?.let { bounds ->
+                check(listOf(bounds.left, bounds.top, bounds.right, bounds.bottom).all { it.isFinite() })
+                android.graphics.Rect(bounds.left.roundToInt(), bounds.top.roundToInt(),
+                    bounds.right.roundToInt(), bounds.bottom.roundToInt()).also {
+                    check(it.left >= 0 && it.top >= 0 && it.right <= decor.width && it.bottom <= decor.height &&
+                        it.width() > 0 && it.height() > 0) { "capture outside app window: $it in ${decor.width}x${decor.height}" }
+                }
+            }
+            val image = Bitmap.createBitmap(crop?.width() ?: decor.width, crop?.height() ?: decor.height,
+                Bitmap.Config.ARGB_8888)
             fun copyFrame() {
+                if (!active) return
                 attempts++
-                PixelCopy.request(window, image, { result ->
+                copying = true
+                PixelCopy.request(window, crop, image, { result ->
+                    copying = false
+                    if (!active) {
+                        image.recycle()
+                        return@request
+                    }
                     if (result == PixelCopy.ERROR_TIMEOUT && attempts < 3) {
                         handler.postDelayed({ copyFrame() }, 16L)
                     } else {
@@ -340,21 +362,51 @@ class SafariUiTest {
                     }
                 }, handler)
             }
-            decor.postOnAnimation {
-                decor.postOnAnimation {
-                    copyFrame()
+            var scheduled = false
+            val observer = decor.viewTreeObserver
+            val listener = object : ViewTreeObserver.OnDrawListener {
+                override fun onDraw() {
+                    if (scheduled) return
+                    scheduled = true
+                    // OnDraw runs before submission. Copy on the following real
+                    // frame, without advancing the frozen Compose animation clock.
+                    decor.post { if (observer.isAlive) observer.removeOnDrawListener(this) }
+                    decor.postOnAnimation { copyFrame() }
                 }
             }
+            drawListener = listener
+            observer.addOnDrawListener(listener)
+            decor.invalidate()
             image
         }
         try {
-            assertTrue(ready.await(8, TimeUnit.SECONDS))
+            assertTrue("app window did not draw/copy within 8 seconds", ready.await(8, TimeUnit.SECONDS))
             assertEquals("PixelCopy status $status after $attempts attempt(s)", PixelCopy.SUCCESS, status)
+            return bitmap
+        } catch (error: Throwable) {
+            // PixelCopy cannot be cancelled. Let its callback recycle an abandoned
+            // in-flight image instead of recycling a buffer while it is being written.
+            M0TestSupport.runOnMainSync {
+                active = false
+                if (!copying) bitmap.recycle()
+            }
+            throw error
+        } finally {
+            M0TestSupport.runOnMainSync {
+                val observer = window.decorView.viewTreeObserver
+                if (observer.isAlive) drawListener?.let(observer::removeOnDrawListener)
+            }
+        }
+    }
+
+    // Only evidence saving is gated; pixel assertions always capture the window.
+    private fun frame(name: String, inspect: (Bitmap) -> Unit = {}) {
+        if (!captureMotion) return
+        val bitmap = captureWindowFrame()
+        try {
             File(reports, "motion-$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             inspect(bitmap)
-        } finally {
-            bitmap.recycle()
-        }
+        } finally { bitmap.recycle() }
     }
 
     // PixelCopy reads one settled window frame at a time. These are animation samples, not FPS.
@@ -846,13 +898,10 @@ class SafariUiTest {
                 assertTrue("$label marker needs a visible content band: $text $region", region.height > 40f * density)
                 region
             }
-            val source = rule.onNodeWithTag("start_page").captureToImage().asAndroidBitmap()
-            // start_page can contain transparent content above a sibling wallpaper.
-            // Sample the composed page as well, so empty alpha is never a colour oracle.
-            val sourceRoot = rule.onRoot().captureToImage().asAndroidBitmap()
-            val sourceSurface = Bitmap.createBitmap(sourceRoot, page.left.toInt(), page.top.toInt(),
-                page.width.toInt(), page.height.toInt())
-            if (sourceSurface !== sourceRoot) sourceRoot.recycle()
+            // Window capture includes the sibling wallpaper behind transparent start
+            // content, so empty alpha cannot become either pixel comparison's oracle.
+            val source = captureWindowFrame(rule.onNodeWithTag("start_page").fetchSemanticsNode().boundsInWindow)
+            val sourceSurface = requireNotNull(source.copy(Bitmap.Config.ARGB_8888, false))
             fun saveFace(name: String, bitmap: Bitmap) {
                 if (!captureMotion) return
                 M0TestSupport.runOnMainSync {
@@ -868,16 +917,13 @@ class SafariUiTest {
                 val progress = overviewChromeFrame().browse.progress
                 if (progress <= .995f || progress >= 1f) return
                 val visible = pageFlightFrame().visible
-                val root = rule.onRoot().captureToImage().asAndroidBitmap()
-                try {
-                    val left = visible.left.toInt().coerceAtLeast(0)
-                    val top = visible.top.toInt().coerceAtLeast(0)
-                    val width = visible.width.toInt().coerceAtMost(root.width - left)
-                    val height = visible.height.toInt().coerceAtMost(root.height - top)
-                    beforeParked?.recycle()
-                    beforeParked = Bitmap.createBitmap(root, left, top, width, height)
-                    saveFace("contact-face-$index", requireNotNull(beforeParked))
-                } finally { root.recycle() }
+                // Page-flight diagnostics use root coordinates; PixelCopy uses window
+                // coordinates, including any root offset below the status bar.
+                val root = rule.onRoot().fetchSemanticsNode()
+                val offset = root.boundsInWindow.topLeft - root.boundsInRoot.topLeft
+                beforeParked?.recycle()
+                beforeParked = captureWindowFrame(Rect(visible.topLeft + offset, visible.size))
+                saveFace("contact-face-$index", requireNotNull(beforeParked))
                 frame("71-$label-contact-" + index)
                 assertStartRenderBackground(sourceSurface, requireNotNull(beforeParked), "$label source-to-contact$index")
             }
@@ -897,8 +943,9 @@ class SafariUiTest {
                     touchPair(center, window.width * .12f, duration = 180L)
                     sampleRelease("71-$label", frames = 1..32, onFrame = ::terminalFrame)
                 }
-                val preview = rule.onNodeWithTag("start_render_$tabId", useUnmergedTree = true)
-                    .assertIsDisplayed().captureToImage().asAndroidBitmap()
+                val previewBounds = rule.onNodeWithTag("start_render_$tabId", useUnmergedTree = true)
+                    .assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+                val preview = captureWindowFrame(previewBounds)
                 try {
                     saveFace("parked-face", preview)
                     assertStartRenderPixels(source, preview, regions, "$label source-to-card")
@@ -3061,6 +3108,7 @@ class SafariUiTest {
                     }
                 }
                 M0TestSupport.runOnMainSync { decor.setWindowInsetsAnimationCallback(callback) }
+                var handoffFailure: Throwable? = null
                 try {
                     setAnimatorScale(handoffScale.toString())
                     rule.waitUntil(5_000L) {
@@ -3144,20 +3192,42 @@ class SafariUiTest {
                     }.exceptionOrNull()
                     throw AssertionError("IME handoff verification failed: $details", error).also {
                         if (saveError != null) it.addSuppressed(saveError)
+                        handoffFailure = it
                     }
                 } finally {
-                    try {
+                    var cleanupFailure: Throwable? = null
+                    fun cleanup(action: () -> Unit) {
+                        try { action() } catch (error: Throwable) {
+                            val previous = cleanupFailure
+                            if (previous == null) cleanupFailure = error else previous.addSuppressed(error)
+                        }
+                    }
+                    cleanup {
                         M0TestSupport.runOnMainSync {
                             decor.setWindowInsetsAnimationCallback(null)
                             web.clearFocus()
                             web.windowInsetsController?.hide(WindowInsets.Type.ime())
                         }
-                    } finally {
+                    }
+                    cleanup {
+                        // Deleting an originally absent setting does not necessarily reset
+                        // WindowManager's cached scale. Restore its numeric value first.
+                        setAnimatorScale(originalScaleValue.toString())
+                        rule.waitUntil(5_000L) {
+                            M0TestSupport.runOnMainSyncReturn { ValueAnimator.getDurationScale() == originalScaleValue }
+                        }
+                    }
+                    cleanup {
+                        // Always attempt the original raw value, even if numeric restoration fails.
                         setAnimatorScale(originalScale)
                         rule.waitUntil(5_000L) {
                             android.provider.Settings.Global.getString(resolver, scaleKey) == originalScale &&
                                 M0TestSupport.runOnMainSyncReturn { ValueAnimator.getDurationScale() == originalScaleValue }
                         }
+                    }
+                    cleanupFailure?.let { error ->
+                        val original = handoffFailure
+                        if (original == null) throw error else original.addSuppressed(error)
                     }
                 }
                 rule.waitUntil(10_000L) { keyboardHeight() == 0 }

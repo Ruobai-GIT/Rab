@@ -257,8 +257,8 @@ jobs:
   emulator-tests:
     needs: build-release
     runs-on: ubuntu-latest
-    # Only the full suite captures every animation frame and runs the device fixtures.
-    timeout-minutes: ${{ matrix.suite == 'full' && 60 || 35 }}
+    # API 36 also needs room for the remaining regressions after the long Safari suite.
+    timeout-minutes: ${{ matrix.suite == 'full' && 60 || matrix.suite == 'ps16k' && 50 || 35 }}
     strategy:
       fail-fast: false
       matrix:
